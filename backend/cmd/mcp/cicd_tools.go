@@ -207,6 +207,23 @@ func registerCICDTools(s *server.MCPServer, ci *cicd.Service) {
 		return text(map[string]any{"valid": true, "spec": sp}), nil
 	})
 
+	s.AddTool(mcp.NewTool("cicd_suggest_pipeline",
+		mcp.WithDescription("Lê um commit do repositório e escreve a pipeline pronta: testes para as linguagens encontradas (Node, Go, Python, Rust, Java, PHP, Ruby, .NET…, inclusive em monorepo), imagem quando há Dockerfile e deploy quando há docker-compose.yml (compose) ou docker-stack.yml (Swarm). Devolve o YAML, o que foi detectado e o que conferir. Não salva nada: passe o yaml para cicd_pipeline_save (spec_yaml)."),
+		mcp.WithString("repo", mcp.Required(), mcp.Description("id, nome ou url (git_repos)")),
+		mcp.WithString("ref", mcp.Description("branch, tag ou commit; vazio usa a branch padrão")),
+	), func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		org, _, _ := mcpCaller(ctx)
+		r, err := repoOf(org, req.GetString("repo", ""))
+		if err != nil {
+			return fail(err)
+		}
+		out, err := ci.SuggestPipeline(ctx, org, r.ID, req.GetString("ref", ""))
+		if err != nil {
+			return fail(err)
+		}
+		return text(out), nil
+	})
+
 	s.AddTool(mcp.NewTool("cicd_pipeline_save",
 		mcp.WithDescription("Cria ou edita uma pipeline. Os passos vêm do .dockpilot.yml do repositório; spec_yaml é o reserva do painel. branches separadas por vírgula; vazio mantém."),
 		mcp.WithString("pipeline", mcp.Description("id ou nome para editar; vazio cria")),

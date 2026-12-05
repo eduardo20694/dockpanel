@@ -173,6 +173,28 @@ export interface TreeEntry {
   size?: number
 }
 
+export interface SpecIssue {
+  line?: number
+  message: string
+}
+
+export interface ValidateResult {
+  valid: boolean
+  errors: string[]
+  issues?: SpecIssue[]
+}
+
+/** A pipeline written from what the repository contains. */
+export interface PipelineSuggestion {
+  commit: string
+  name: string
+  branches: string[] | null
+  yaml: string
+  detected: string[]
+  notes: string[]
+  existing?: string
+}
+
 export interface SpecPreview {
   source: string
   path?: string

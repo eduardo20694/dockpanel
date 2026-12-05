@@ -64,12 +64,12 @@ type BuildStep struct {
 
 // DeployStep ships to Docker (compose) or Docker Swarm (stack, service).
 type DeployStep struct {
-	Type          string `yaml:"type" json:"type"`
-	File          string `yaml:"file" json:"file,omitempty"`
-	Project       string `yaml:"project" json:"project,omitempty"`
-	Stack         string `yaml:"stack" json:"stack,omitempty"`
-	Service       string `yaml:"service" json:"service,omitempty"`
-	Image         string `yaml:"image" json:"image,omitempty"`
+	Type          string  `yaml:"type" json:"type"`
+	File          string  `yaml:"file" json:"file,omitempty"`
+	Project       string  `yaml:"project" json:"project,omitempty"`
+	Stack         string  `yaml:"stack" json:"stack,omitempty"`
+	Service       string  `yaml:"service" json:"service,omitempty"`
+	Image         string  `yaml:"image" json:"image,omitempty"`
 	HealthTimeout Seconds `yaml:"healthTimeout" json:"healthTimeout,omitempty"`
 }
 

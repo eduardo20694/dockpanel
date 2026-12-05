@@ -229,7 +229,20 @@ async function mockApi(page: Page, opts?: { anonymous?: boolean }) {
       if (p === '/api/cicd/repos/repo_1/tree') return json({ commit: pipeline.lastRun.commit, path: '', entries: [{ name: 'src', path: 'src', type: 'dir' }, { name: '.dockpilot.yml', path: '.dockpilot.yml', type: 'file', size: 412 }, { name: 'Dockerfile', path: 'Dockerfile', type: 'file', size: 220 }] })
       if (p === '/api/cicd/repos/repo_1/file') return json({ commit: pipeline.lastRun.commit, path: '.dockpilot.yml', content: 'steps:\n  - name: testes\n', binary: false, truncated: false, size: 412 })
       if (p === '/api/cicd/example') return json({ yaml: 'steps:\n  - name: testes\n    image: node:20-alpine\n    run: npm test\n' })
-      if (p === '/api/cicd/validate') return json({ valid: true, errors: [] })
+      if (p === '/api/cicd/validate') {
+        const yaml = String(route.request().postDataJSON()?.yaml || '')
+        if (yaml.includes('kubernetes')) {
+          return json({ valid: false, errors: ['passo 2 (produção): deploy.type deve ser compose, stack ou service'], issues: [{ line: 8, message: 'passo 2 (produção): deploy.type deve ser compose, stack ou service' }] })
+        }
+        return json({ valid: true, errors: [], issues: [] })
+      }
+      if (p === '/api/cicd/repos/repo_1/suggest') {
+        return json({
+          commit: pipeline.lastRun.commit, name: 'loja', branches: ['main'], detected: ['Node.js (pnpm)', 'Dockerfile', 'docker-compose.yml'],
+          notes: ['Para o deploy usar a imagem desta execução, troque a imagem do serviço em docker-compose.yml por ${DOCKPILOT_IMAGE}.'],
+          yaml: 'steps:\n  - name: testes\n    image: node:22-alpine\n    run: pnpm test\n\n  - name: imagem\n    build:\n      image: ghcr.io/acme/loja\n\n  - name: produção\n    deploy:\n      type: compose\n',
+        })
+      }
       return json({})
     }
     return json({})
@@ -341,8 +354,19 @@ test('telas principais nos dois temas', async ({ page }) => {
   await page.goto('/cicd/pipelines/pipe_1')
   await page.getByRole('tab', { name: 'Passos' }).click()
   await page.getByRole('button', { name: 'Usar exemplo' }).click()
-  await page.getByRole('button', { name: 'Validar' }).click()
-  await expect(page.getByText('YAML válido.')).toBeVisible()
+  await expect(page.getByText(/YAML válido · 1 passo/)).toBeVisible()
+  await page.getByRole('button', { name: 'Gerar a partir do repositório' }).click()
+  await expect(page.getByText('Node.js (pnpm)')).toBeVisible()
+  await expect(page.getByLabel('Passos da pipeline').getByText('ghcr.io/acme/loja')).toBeVisible()
+  await expect(page.getByText(/YAML válido · 3 passos/)).toBeVisible()
+  // Typing a wrong deploy type underlines its line and lists it.
+  await page.locator('.cm-line', { hasText: 'type: compose' }).click()
+  await page.keyboard.press('End')
+  for (let i = 0; i < 'compose'.length; i++) await page.keyboard.press('Backspace')
+  await page.keyboard.type('kubernetes')
+  await expect(page.getByRole('button', { name: 'linha 8' })).toBeVisible()
+  await expect(page.locator('.cm-lintRange-error')).toHaveCount(1)
+  await shot(page, 'cicd-editor')
   await page.goto('/git')
   await page.getByRole('tab', { name: 'Arquivos' }).click()
   await page.getByRole('button', { name: /\.dockpilot\.yml/ }).click()

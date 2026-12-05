@@ -31,6 +31,7 @@ func (s *Server) cicdRoutes() {
 	r.Get("/api/cicd/repos/{id}/tree", s.cicdTree)
 	r.Get("/api/cicd/repos/{id}/file", s.cicdFile)
 	r.Get("/api/cicd/repos/{id}/compare", s.cicdCompare)
+	r.Get("/api/cicd/repos/{id}/suggest", s.cicdSuggest)
 
 	r.Get("/api/cicd/pipelines", s.cicdPipelines)
 	r.Post("/api/cicd/pipelines", s.cicdCreatePipeline)
@@ -124,10 +125,15 @@ func (s *Server) cicdValidate(w http.ResponseWriter, r *http.Request) {
 	}
 	sp, err := cicd.ParseSpec([]byte(body.YAML))
 	if err != nil {
-		writeJSON(w, map[string]any{"valid": false, "errors": strings.Split(err.Error(), "; ")})
+		// issues carry the line of each problem for the editor.
+		issues := cicd.Lint([]byte(body.YAML))
+		if len(issues) == 0 {
+			issues = []cicd.Issue{{Message: err.Error()}}
+		}
+		writeJSON(w, map[string]any{"valid": false, "errors": strings.Split(err.Error(), "; "), "issues": issues})
 		return
 	}
-	writeJSON(w, map[string]any{"valid": true, "errors": []string{}, "spec": sp})
+	writeJSON(w, map[string]any{"valid": true, "errors": []string{}, "issues": []cicd.Issue{}, "spec": sp})
 }
 
 // --- repositories --------------------------------------------------------
@@ -259,6 +265,19 @@ func (s *Server) cicdTree(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, map[string]any{"commit": sha, "path": q.Get("path"), "entries": list})
+}
+
+// cicdSuggest writes a pipeline from what the repository contains.
+func (s *Server) cicdSuggest(w http.ResponseWriter, r *http.Request) {
+	if !s.cicdReady(w) {
+		return
+	}
+	out, err := s.CICD.SuggestPipeline(r.Context(), orgOf(r), chi.URLParam(r, "id"), r.URL.Query().Get("ref"))
+	if err != nil {
+		cicdErr(w, err)
+		return
+	}
+	writeJSON(w, out)
 }
 
 func (s *Server) cicdFile(w http.ResponseWriter, r *http.Request) {

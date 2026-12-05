@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { api } from '../api/client'
 import type { GitCommit, GitRepo, RemoteRef, TreeEntry } from '../api/cicdTypes'
 import { PageShell, PageInner, PageHeader, Card, Btn, Modal, Field, Tabs, EmptyState } from '../components/ui'
 import { ago, providerLabel, shortSha } from '../lib/cicd'
+import { IconSparkles } from '../components/icons'
 
 type Tab = 'commits' | 'files' | 'refs' | 'compare'
 
@@ -188,6 +189,10 @@ function RepoDetail({ repo, revealed, onReveal, onEdit, onDeleted, onChanged }: 
             <div className="font-mono text-xs text-text-faint mt-2 break-all">{repo.url}</div>
           </div>
           <div className="flex flex-wrap gap-2">
+            <Link to={`/cicd/pipelines/novo?repo=${encodeURIComponent(repo.id)}`} className="btn-primary btn-sm" title="O Dockpilot lê o repositório e monta os passos">
+              <IconSparkles size={14} />
+              Criar pipeline automática
+            </Link>
             <Btn label={busy === 'test' ? 'Testando…' : 'Testar conexão'} size="sm" onClick={runTest} disabled={!!busy} />
             <Btn label="Editar" size="sm" onClick={onEdit} />
             <Btn label="Desconectar" size="sm" variant="danger" onClick={remove} />

@@ -1,6 +1,6 @@
 import type { ContainerSummary, ImageSummary, VolumeSummary, NetworkSummary, NetworkInspect, StatFrame } from '../types'
 import { prefGet } from '../lib/prefs'
-import type { CIOverview, CIRun, GitCommit, GitRepo, LogChunk, Pipeline, PipelineInput, RemoteRef, RepoInput, SpecPreview, TreeEntry } from './cicdTypes'
+import type { CIOverview, CIRun, GitCommit, GitRepo, LogChunk, Pipeline, PipelineInput, PipelineSuggestion, RemoteRef, RepoInput, SpecPreview, TreeEntry, ValidateResult } from './cicdTypes'
 
 const BASE = '/api'
 
@@ -281,7 +281,9 @@ export const api = {
   cicd: {
     overview: () => request<CIOverview>('/cicd/overview'),
     example: () => request<{ yaml: string }>('/cicd/example'),
-    validate: (yaml: string) => request<{ valid: boolean; errors: string[] }>('/cicd/validate', { method: 'POST', body: JSON.stringify({ yaml }) }),
+    validate: (yaml: string) => request<ValidateResult>('/cicd/validate', { method: 'POST', body: JSON.stringify({ yaml }) }),
+    suggest: (repoId: string, ref = '') =>
+      request<PipelineSuggestion>(`/cicd/repos/${repoId}/suggest${ref ? `?ref=${encodeURIComponent(ref)}` : ''}`),
     repos: () => request<GitRepo[]>('/cicd/repos'),
     repo: (id: string) => request<GitRepo>(`/cicd/repos/${id}`),
     createRepo: (body: RepoInput) => request<{ repo: GitRepo; webhookSecret: string }>('/cicd/repos', { method: 'POST', body: JSON.stringify(body) }),

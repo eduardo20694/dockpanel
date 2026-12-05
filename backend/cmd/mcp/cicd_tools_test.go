@@ -51,6 +51,8 @@ func TestCICDToolsSDK(t *testing.T) {
 	git(root, "init", "-q", "--bare", "-b", "main", bare)
 	git(root, "init", "-q", "-b", "main", work)
 	_ = writeFile(filepath.Join(work, ".dockpilot.yml"), "steps:\n  - run: echo oi\n    image: busybox:1.36\n")
+	_ = writeFile(filepath.Join(work, "go.mod"), "module app\n\ngo 1.24\n")
+	_ = writeFile(filepath.Join(work, "Dockerfile"), "FROM busybox:1.36\n")
 	git(work, "add", "-A")
 	git(work, "commit", "-qm", "início do app")
 	git(work, "push", "-q", bare, "main")
@@ -67,6 +69,10 @@ func TestCICDToolsSDK(t *testing.T) {
 	out, isErr, _ = callTool(t, c, "git_file", map[string]any{"repo": "app", "path": ".dockpilot.yml"})
 	if isErr || !strings.Contains(out, "busybox") {
 		t.Fatalf("file: %s", out)
+	}
+	out, isErr, _ = callTool(t, c, "cicd_suggest_pipeline", map[string]any{"repo": "app"})
+	if isErr || !strings.Contains(out, "golang:1.24") || !strings.Contains(out, "build:") || !strings.Contains(out, `"existing": ".dockpilot.yml"`) {
+		t.Fatalf("suggest: %s", out)
 	}
 	out, isErr, _ = callTool(t, c, "cicd_pipeline_save", map[string]any{"name": "app-ci", "repo": "app", "host_id": "local", "require_approval": "true"})
 	if isErr || !strings.Contains(out, `"requireApproval": true`) {

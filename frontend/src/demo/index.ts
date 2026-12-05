@@ -4,6 +4,7 @@
 
 import type { CIRun, GitRepo, Pipeline, StepState } from '../api/cicdTypes'
 import { logText, snapshot, type SimRun } from './sim'
+import { readSteps } from '../lib/specLite'
 
 const AUTH_KEY = 'dockpilot-demo-session'
 const USER = { id: 'admin', email: 'ana@org.dev', name: 'Ana Costa', role: 'admin', orgId: 'default' }
@@ -297,8 +298,10 @@ steps:
       push: true
 
   - name: produção
+    only: [main]
     deploy:
-      compose: docker-compose.yml
+      type: compose
+      file: docker-compose.yml
       project: loja-web
       healthTimeout: 60s
 `
@@ -676,9 +679,8 @@ function cicd(p: string, method: string, url: URL, body: Body): unknown {
   if (p === '/overview') return overview()
   if (p === '/example') return { yaml: SPEC }
   if (p === '/validate') {
-    const yaml = String(body.yaml || '')
-    const errors = yaml.includes('steps:') ? [] : ['o arquivo precisa de uma lista "steps"']
-    return { valid: errors.length === 0, errors }
+    const issues = demoLint(String(body.yaml || ''))
+    return { valid: issues.length === 0, errors: issues.map((i) => i.message), issues }
   }
   if (p === '/repos' && method === 'POST') {
     const url = String(body.url || '')
@@ -705,6 +707,7 @@ function cicd(p: string, method: string, url: URL, body: Body): unknown {
     if (sub === 'test') return { ok: true, refs: refs() }
     if (sub === 'webhook-secret') return { webhookSecret: 'whsec_demo_' + Math.random().toString(16).slice(2, 10) }
     if (sub === 'refs') return refs()
+    if (sub === 'suggest') return suggestFor(repo)
     if (sub === 'commits') {
       const skip = Number(url.searchParams.get('skip')) || 0
       const limit = Number(url.searchParams.get('limit')) || 30
@@ -973,3 +976,164 @@ export function installDemo() {
 }
 
 export const DEMO_LOGIN = { email: USER.email, password: 'demonstracao' }
+
+// ── pipeline automática e validação (demonstração) ──────────────────────────
+
+/** A few of the server's checks, enough to show errors on their lines. */
+function demoLint(yaml: string): { line?: number; message: string }[] {
+  if (!yaml.trim()) return [{ message: 'pipeline vazia' }]
+  const lines = yaml.split('\n')
+  const out: { line?: number; message: string }[] = []
+  const stepsAt = lines.findIndex((l) => /^steps\s*:/.test(l))
+  if (stepsAt < 0) return [{ line: 1, message: 'nenhum passo em steps' }]
+  const known = /^(env|steps)$/
+  lines.forEach((l, i) => {
+    const m = /^([A-Za-z_]\w*)\s*:/.exec(l)
+    if (m && !known.test(m[1])) out.push({ line: i + 1, message: `YAML inválido: campo ${m[1]} desconhecido em Spec` })
+    if (/^\t/.test(l)) out.push({ line: i + 1, message: 'YAML inválido: tabs não são permitidos na indentação' })
+  })
+  const steps = readSteps(yaml)
+  if (steps.length === 0) out.push({ line: stepsAt + 1, message: 'nenhum passo em steps' })
+  const seen = new Set<string>()
+  steps.forEach((s, i) => {
+    const label = `passo ${i + 1} (${s.name})`
+    if (seen.has(s.name)) out.push({ line: s.line, message: `${label}: nome repetido` })
+    seen.add(s.name)
+    if (s.kind === 'run' && !s.image) out.push({ line: s.line, message: `${label}: run precisa de image` })
+    if (s.kind === 'deploy' && !['compose', 'stack', 'service'].includes(s.deployType || '')) {
+      const at = lines.findIndex((l, j) => j >= s.line - 1 && /^\s+type\s*:/.test(l))
+      out.push({ line: at >= 0 ? at + 1 : s.line, message: s.deployType ? `${label}: deploy.type deve ser compose, stack ou service` : `${label}: deploy.type obrigatório (compose, stack ou service)` })
+    }
+    if (s.kind === 'build' && s.buildImage && /:[^/]+$/.test(s.buildImage)) {
+      const at = lines.findIndex((l, j) => j >= s.line - 1 && /^\s+image\s*:/.test(l))
+      out.push({ line: at >= 0 ? at + 1 : s.line, message: `${label}: build.image vai sem tag; use build.tags` })
+    }
+  })
+  return out
+}
+
+function suggestFor(repo: GitRepo) {
+  const name = repo.name.split('/').pop()!.toLowerCase()
+  const head = (detected: string[]) =>
+    `# Pipeline gerada pelo Dockpilot a partir do repositório.\n# Detectado: ${detected.join(', ')}\n# Variáveis: {{sha}} {{short}} {{ref}} {{tag}} {{run}} {{pipeline}}\n`
+  if (repo.id === 'repo_2') {
+    const detected = ['Go 1.25', 'Dockerfile', 'docker-stack.yml (Swarm)']
+    return {
+      commit: commits[0].sha, name, branches: [repo.defaultBranch], detected, existing: '.dockpilot.yml',
+      notes: [
+        'O repositório já tem .dockpilot.yml: ele tem prioridade sobre os passos salvos no painel.',
+        'Deploy em Swarm: a imagem vai para o registry (push: true) para todos os nodes conseguirem baixar. Guarde REGISTRY_USERNAME e REGISTRY_PASSWORD no grupo de segredos da pipeline.',
+      ],
+      yaml: head(detected) + `
+steps:
+  - name: testes
+    image: golang:1.25
+    run: |
+      go vet ./...
+      go test ./...
+
+  - name: imagem
+    build:
+      context: .
+      image: registry.gitlab.com/acme/pagamentos
+      tags: ["{{short}}", "latest"]
+      push: true
+
+  - name: produção
+    only: [main]
+    deploy:
+      type: stack
+      file: docker-stack.yml
+      stack: pagamentos
+      healthTimeout: 120
+`,
+    }
+  }
+  if (repo.id === 'repo_3') {
+    const detected = ['Node.js (npm)', 'compose.yaml']
+    return {
+      commit: commits[0].sha, name, branches: [repo.defaultBranch], detected,
+      notes: ['package.json não tem script de testes: o passo só instala as dependências e roda o build.'],
+      yaml: head(detected) + `env:
+  CI: "true"
+
+steps:
+  - name: testes
+    image: node:22-alpine
+    run: |
+      npm ci
+      npm run lint
+      npm run build
+
+  - name: produção
+    only: [main]
+    deploy:
+      type: compose
+      file: compose.yaml
+      project: site
+      healthTimeout: 60
+`,
+    }
+  }
+  if (repo.id === 'repo_1') {
+    const detected = ['Node.js (pnpm)', 'Dockerfile', 'docker-compose.yml']
+    return {
+      commit: commits[0].sha, name: 'loja-web', branches: [repo.defaultBranch], detected, existing: '.dockpilot.yml',
+      notes: ['O repositório já tem .dockpilot.yml: ele tem prioridade sobre os passos salvos no painel.'],
+      yaml: head(detected) + `env:
+  CI: "true"
+
+steps:
+  - name: testes
+    image: node:22-alpine
+    run: |
+      corepack enable && pnpm install --frozen-lockfile
+      pnpm run lint
+      pnpm run test
+
+  - name: imagem
+    build:
+      context: .
+      image: ghcr.io/acme/loja
+      tags: ["{{short}}", "latest"]
+      push: false
+
+  - name: produção
+    only: [main]
+    deploy:
+      type: compose
+      file: docker-compose.yml
+      project: loja-web
+      healthTimeout: 60
+`,
+    }
+  }
+  const detected = ['Dockerfile', 'docker-compose.yml']
+  return {
+    commit: commits[0].sha, name, branches: [repo.defaultBranch], detected,
+    notes: ['Nenhuma linguagem reconhecida: ajuste o passo de testes com os comandos do projeto.'],
+    yaml: head(detected) + `
+steps:
+  - name: testes
+    image: alpine:3.20
+    run: |
+      echo "commit {{short}} em {{ref}}"
+      ls -la
+
+  - name: imagem
+    build:
+      context: .
+      image: dockpilot/${name.replace(/[^a-z0-9-]/g, '-')}
+      tags: ["{{short}}", "latest"]
+      push: false
+
+  - name: produção
+    only: [${repo.defaultBranch}]
+    deploy:
+      type: compose
+      file: docker-compose.yml
+      project: ${name.replace(/[^a-z0-9_-]/g, '-')}
+      healthTimeout: 60
+`,
+  }
+}

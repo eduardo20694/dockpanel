@@ -1,11 +1,17 @@
-import { useEffect, useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { api } from '../api/client'
-import type { CIRun, GitRepo, Pipeline, PipelineInput, SpecPreview } from '../api/cicdTypes'
+import type { CIRun, GitRepo, Pipeline, PipelineInput, PipelineSuggestion, SpecIssue, SpecPreview } from '../api/cicdTypes'
 import { useHost } from '../context/HostContext'
 import { PageShell, PageInner, PageHeader, Card, Btn, Section, Field, Toggle, Tabs } from '../components/ui'
 import { RunsTable } from '../components/cicd'
 import { LoadingState } from '../components/BackendState'
+import PipelineGraph from '../components/PipelineGraph'
+import { IconCheck, IconSparkles } from '../components/icons'
+import { readSteps } from '../lib/specLite'
+
+// CodeMirror is only downloaded when a pipeline editor opens.
+const YamlEditor = lazy(() => import('../components/YamlEditor'))
 
 type Form = {
   name: string
@@ -52,6 +58,8 @@ function toInput(f: Form): PipelineInput {
 export default function PipelineEditor() {
   const { id = 'novo' } = useParams()
   const isNew = id === 'novo'
+  const [search] = useSearchParams()
+  const wantRepo = search.get('repo') || ''
   const navigate = useNavigate()
   const { hosts } = useHost()
   const [form, setForm] = useState<Form>(blank)
@@ -63,14 +71,24 @@ export default function PipelineEditor() {
   const [error, setError] = useState('')
   const [saved, setSaved] = useState('')
   const [tab, setTab] = useState<'config' | 'spec' | 'runs'>('config')
-  const [validation, setValidation] = useState<{ valid: boolean; errors: string[] } | null>(null)
+  const [check, setCheck] = useState<{ valid: boolean; issues: SpecIssue[] } | null>(null)
   const [preview, setPreview] = useState<SpecPreview | null>(null)
   const [previewRef, setPreviewRef] = useState('')
+  const [suggestion, setSuggestion] = useState<(PipelineSuggestion & { repo: string }) | null>(null)
+  const [suggesting, setSuggesting] = useState(false)
+  const [focusLine, setFocusLine] = useState<{ line: number; at: number } | undefined>()
+  // The YAML the last generation wrote: a new repo choice regenerates it
+  // only while nobody has edited it.
+  const generated = useRef<{ repo: string; yaml: string; name: string } | null>(null)
+  const autoTried = useRef<Set<string>>(new Set())
 
   useEffect(() => {
     api.cicd.repos().then((r) => {
       setRepos(r || [])
-      if (isNew && r?.length) setForm((f) => (f.repoId ? f : { ...f, repoId: r[0].id, branches: r[0].defaultBranch || 'main' }))
+      if (isNew && r?.length) {
+        const pick = r.find((x) => x.id === wantRepo) || r[0]
+        setForm((f) => (f.repoId ? f : { ...f, repoId: pick.id, branches: pick.defaultBranch || 'main' }))
+      }
     }).catch((e: Error) => setError(e.message))
     if (isNew) {
       setPipe(null)
@@ -87,7 +105,7 @@ export default function PipelineEditor() {
       })
       .catch((e: Error) => setError(e.message))
       .finally(() => setLoading(false))
-  }, [id, isNew])
+  }, [id, isNew, wantRepo])
 
   function set<K extends keyof Form>(k: K, v: Form[K]) {
     setForm((f) => ({ ...f, [k]: v }))
@@ -125,24 +143,63 @@ export default function PipelineEditor() {
     }
   }
 
-  async function validate() {
-    setValidation(null)
-    if (!form.specYaml.trim()) {
-      setValidation({ valid: false, errors: ['O YAML está vazio. Sem ele, o pipeline usa só o arquivo do repositório.'] })
-      return
-    }
-    try {
-      setValidation(await api.cicd.validate(form.specYaml))
-    } catch (e: any) {
-      setValidation({ valid: false, errors: [e.message] })
-    }
-  }
-
   async function example() {
     const { yaml } = await api.cicd.example()
     set('specYaml', yaml)
-    setValidation(null)
+    setSuggestion(null)
+    generated.current = null
   }
+
+  const generate = useCallback(
+    async (repoId: string, auto = false) => {
+      if (!repoId) return
+      setSuggesting(true)
+      if (!auto) setError('')
+      try {
+        const sg = await api.cicd.suggest(repoId)
+        const repoName = repos.find((r) => r.id === repoId)?.name || ''
+        setSuggestion({ ...sg, repo: repoName })
+        const prevName = generated.current?.name
+        generated.current = { repo: repoId, yaml: sg.yaml, name: sg.name }
+        setForm((f) => ({
+          ...f,
+          specYaml: sg.yaml,
+          // Keep a name someone typed; replace one the last generation wrote.
+          name: !f.name || f.name === prevName ? sg.name : f.name,
+          branches: isNew && sg.branches?.length ? sg.branches.join(', ') : f.branches,
+        }))
+        setSaved('')
+      } catch (e: any) {
+        if (!auto) setError(`Não consegui ler o repositório: ${e.message}`)
+      } finally {
+        setSuggesting(false)
+      }
+    },
+    [repos, isNew],
+  )
+
+  // A new pipeline starts with the steps written from its repository.
+  useEffect(() => {
+    if (!isNew || !form.repoId || repos.length === 0) return
+    const untouched = !form.specYaml.trim() || (generated.current && generated.current.yaml === form.specYaml && generated.current.repo !== form.repoId)
+    if (!untouched || autoTried.current.has(form.repoId)) return
+    autoTried.current.add(form.repoId)
+    generate(form.repoId, true)
+  }, [isNew, form.repoId, form.specYaml, repos.length, generate])
+
+  const lint = useCallback(async (doc: string) => {
+    if (!doc.trim()) {
+      setCheck(null)
+      return []
+    }
+    const r = await api.cicd.validate(doc)
+    const issues = r.issues?.length ? r.issues : r.valid ? [] : (r.errors || []).map((message) => ({ message }))
+    setCheck({ valid: r.valid, issues })
+    return issues
+  }, [])
+
+  const steps = useMemo(() => readSteps(form.specYaml), [form.specYaml])
+  const jump = (line?: number) => line && setFocusLine({ line, at: Date.now() })
 
   async function loadPreview() {
     if (!pipe) return
@@ -178,7 +235,7 @@ export default function PipelineEditor() {
         </div>
         <PageHeader
           title={isNew ? 'Novo pipeline' : pipe?.name || 'Pipeline'}
-          description={isNew ? 'Escolha o repositório, quando disparar e onde fazer o deploy. Os passos vêm do .dockpilot.yml do repositório ou do YAML abaixo.' : repo ? `${repo.name} · ${repo.url}` : undefined}
+          description={isNew ? 'Escolha o repositório, quando disparar e onde fazer o deploy. O Dockpilot lê o repositório e escreve os passos abaixo; o .dockpilot.yml do repositório, se existir, tem prioridade.' : repo ? `${repo.name} · ${repo.url}` : undefined}
           badge={!isNew && pipe ? <span className={`pill ${pipe.enabled ? 'pill-ok' : 'pill-idle'}`}><span className="pill-dot" />{pipe.enabled ? 'ativo' : 'pausado'}</span> : undefined}
           action={
             !isNew && pipe ? (
@@ -258,33 +315,91 @@ export default function PipelineEditor() {
 
             {(isNew || tab === 'spec') && (
               <Card className="p-6 mb-6">
-                <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
+                <div className="flex flex-wrap items-start justify-between gap-3 mb-4">
                   <div>
-                    <div className="section-title mb-1">Passos no painel</div>
-                    <p className="text-xs text-text-faint max-w-2xl">Usado quando o repositório não tem <span className="font-mono">{form.configPath || '.dockpilot.yml'}</span>. O arquivo do repositório sempre ganha.</p>
+                    <div className="section-title mb-1">Passos</div>
+                    <p className="text-xs text-text-faint max-w-2xl">
+                      Usados quando o repositório não tem <span className="font-mono">{form.configPath || '.dockpilot.yml'}</span> (o arquivo do repositório sempre ganha).
+                      Ctrl+Espaço sugere campos, imagens e variáveis.
+                    </p>
                   </div>
-                  <div className="flex gap-2">
+                  <div className="flex flex-wrap gap-2">
+                    <Btn
+                      label={suggesting ? 'Lendo o repositório…' : 'Gerar a partir do repositório'}
+                      size="sm"
+                      variant="primary"
+                      icon={<IconSparkles size={14} />}
+                      onClick={() => generate(form.repoId)}
+                      disabled={suggesting || !form.repoId}
+                    />
                     <Btn label="Usar exemplo" size="sm" onClick={example} />
-                    <Btn label="Validar" size="sm" onClick={validate} />
                   </div>
                 </div>
-                <textarea
-                  className="input code-input"
-                  rows={18}
-                  spellCheck={false}
-                  value={form.specYaml}
-                  onChange={(e) => {
-                    set('specYaml', e.target.value)
-                    setValidation(null)
-                  }}
-                  placeholder={'steps:\n  - name: testes\n    image: node:20-alpine\n    run: npm ci && npm test'}
-                  aria-label="YAML dos passos"
-                />
-                {validation && (
-                  <div className={`${validation.valid ? 'alert-success' : 'alert-danger'} mt-3`}>
-                    {validation.valid ? <span>YAML válido.</span> : <ul className="list-disc pl-4 space-y-0.5">{validation.errors.map((e) => <li key={e}>{e}</li>)}</ul>}
+
+                {suggestion && suggestion.yaml === form.specYaml && (
+                  <div className="rounded-2xl p-4 mb-4" style={{ background: 'var(--c-gradient-brand-subtle)', border: '1px solid var(--c-accent-border)' }}>
+                    <div className="flex flex-wrap items-center gap-2 text-[13px] text-text-secondary">
+                      <IconSparkles size={15} className="text-brand-text" />
+                      <span>
+                        Gerada a partir de <strong className="text-text">{suggestion.repo || 'repositório'}</strong>
+                        {suggestion.commit && <> em <span className="font-mono">{suggestion.commit.slice(0, 7)}</span></>}
+                      </span>
+                    </div>
+                    {suggestion.detected.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5 mt-3">
+                        {suggestion.detected.map((d) => <span key={d} className="chip-detect">{d}</span>)}
+                      </div>
+                    )}
+                    {suggestion.notes.length > 0 && (
+                      <ul className="mt-3 space-y-1 text-xs text-text-muted list-disc pl-4">
+                        {suggestion.notes.map((n) => <li key={n}>{n}</li>)}
+                      </ul>
+                    )}
                   </div>
                 )}
+
+                <Suspense fallback={<div className="yaml-editor animate-pulse" style={{ minHeight: 380 }} />}>
+                  <YamlEditor
+                    value={form.specYaml}
+                    onChange={(v) => set('specYaml', v)}
+                    lint={lint}
+                    minHeight={380}
+                    focusLine={focusLine}
+                    ariaLabel="YAML dos passos"
+                    placeholder={'steps:\n  - name: testes\n    image: node:22-alpine\n    run: npm ci && npm test'}
+                  />
+                </Suspense>
+
+                <div className="mt-3 min-h-[24px]">
+                  {check && check.valid && (
+                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-tone-success">
+                      <IconCheck size={14} /> YAML válido · {steps.length} passo{steps.length === 1 ? '' : 's'}
+                    </span>
+                  )}
+                  {check && !check.valid && (
+                    <div className="alert-danger">
+                      <ul className="space-y-0.5">
+                        {check.issues.map((is, i) => (
+                          <li key={i}>
+                            {is.line ? (
+                              <button type="button" className="font-mono text-[11px] underline decoration-dotted mr-2" onClick={() => jump(is.line)}>
+                                linha {is.line}
+                              </button>
+                            ) : null}
+                            {is.message}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                </div>
+
+                <div className="mt-5">
+                  <div className="text-[11px] font-semibold uppercase tracking-[0.08em] text-text-faint mb-3">Fluxo</div>
+                  <div className="overflow-x-auto pb-1">
+                    <PipelineGraph steps={steps} requireApproval={form.requireApproval} onPick={jump} />
+                  </div>
+                </div>
 
                 {!isNew && pipe && (
                   <div className="mt-6 pt-6 border-t border-border-subtle">

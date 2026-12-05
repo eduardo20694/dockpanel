@@ -147,6 +147,8 @@ O Dockpilot leva o código do repositório até o Docker ou o Swarm, sem outro s
 
 Os passos vêm do `.dockpilot.yml` do repositório, lido no commit da execução. Sem o arquivo, valem os passos salvos no painel.
 
+**Pipeline automática.** Ao criar uma pipeline, o botão *Gerar a partir do repositório* (ou `GET /api/cicd/repos/<id>/suggest`, ou a ferramenta MCP `cicd_suggest_pipeline`) lê o commit e escreve os passos: testes para Node (npm, pnpm, yarn, Bun), Deno, Go, Python (pip, Poetry, uv, Pipenv), Rust, Java (Maven, Gradle), PHP, Ruby, .NET e Elixir, inclusive em monorepo (`backend/`, `frontend/`); imagem quando há `Dockerfile`; e deploy quando há `docker-compose.yml` (compose) ou `docker-stack.yml` (Swarm, com push para o registry). A resposta lista o que foi detectado e o que conferir antes da primeira execução.
+
 ```yaml
 env:
   NODE_ENV: test
@@ -184,7 +186,7 @@ Variáveis:
 | `DOCKERPILOT_CI_EXECUTOR=1` | Faz o `dockerpilot-mcp` também executar a fila quando roda sem o painel |
 | `DOCKERPILOT_CI_ALLOW_FILE=1` | Aceita repositórios `file://` (testes e espelhos locais) |
 
-Ferramentas MCP: `cicd_overview`, `cicd_pipelines`, `cicd_runs`, `cicd_run_status`, `cicd_run`, `cicd_cancel`, `cicd_approve`, `cicd_retry`, `cicd_redeploy`, `cicd_validate`, `cicd_pipeline_save`, `git_repos`, `git_repo_add`, `git_refs`, `git_commits`, `git_tree`, `git_file` e `git_compare`. Chaves de convidado e chaves com escopo de stack ou host não usam CI/CD.
+Ferramentas MCP: `cicd_overview`, `cicd_pipelines`, `cicd_runs`, `cicd_run_status`, `cicd_run`, `cicd_cancel`, `cicd_approve`, `cicd_retry`, `cicd_redeploy`, `cicd_validate`, `cicd_suggest_pipeline`, `cicd_pipeline_save`, `git_repos`, `git_repo_add`, `git_refs`, `git_commits`, `git_tree`, `git_file` e `git_compare`. Chaves de convidado e chaves com escopo de stack ou host não usam CI/CD.
 
 ## GitOps, cofre e atendimento
 
