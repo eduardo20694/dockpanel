@@ -36,6 +36,7 @@ type store struct {
 	dir string
 	mu  sync.Mutex
 	key []byte
+	hub *hub
 }
 
 func openStore(dataDir string) (*store, error) {
@@ -48,7 +49,7 @@ func openStore(dataDir string) (*store, error) {
 			return nil, err
 		}
 	}
-	st := &store{dir: dir}
+	st := &store{dir: dir, hub: newHub()}
 	if k, err := secrets.DeriveKey(envx.GetRaw("SECRETS_KEY")); err == nil && len(k) == 32 {
 		st.key = k
 	}
@@ -732,7 +733,9 @@ func (s *store) Pipeline(orgID, id string) (Pipeline, error) {
 // --- runs ----------------------------------------------------------------
 
 func (s *store) saveRun(r *Run) error {
-	return writeJSONAtomic(s.runPath(r.ID), r)
+	err := writeJSONAtomic(s.runPath(r.ID), r)
+	s.hub.publish(r.ID)
+	return err
 }
 
 func (s *store) Run(id string) (Run, error) {

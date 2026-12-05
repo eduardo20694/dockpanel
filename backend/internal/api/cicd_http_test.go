@@ -1,6 +1,8 @@
 package api
 
 import (
+	"bufio"
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
@@ -9,6 +11,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"dockerpilot/internal/apikey"
 	"dockerpilot/internal/auth"
@@ -122,8 +125,72 @@ func TestCICDHTTP(t *testing.T) {
 	if rr := do(s, http.MethodGet, "/api/cicd/runs/run_000000000000", "", admin); rr.Code != http.StatusNotFound {
 		t.Fatalf("run inexistente: %d", rr.Code)
 	}
+
+	// Live stream: the queued run, then its cancellation and "done".
+	srv := httptest.NewServer(s.Router)
+	defer srv.Close()
+	ctx, cancelStream := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancelStream()
+	sreq, _ := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/api/cicd/runs/"+rl[0].ID+"/events", nil)
+	sreq.AddCookie(&http.Cookie{Name: "dockerpilot_token", Value: admin})
+	sres, err := http.DefaultClient.Do(sreq)
+	if err != nil || sres.StatusCode != 200 || !strings.HasPrefix(sres.Header.Get("Content-Type"), "text/event-stream") {
+		t.Fatalf("stream: %v %v", err, sres)
+	}
+	defer sres.Body.Close()
+	events := bufio.NewReader(sres.Body)
+	next := func() (string, string) {
+		t.Helper()
+		var ev, data string
+		for {
+			line, err := events.ReadString('\n')
+			if err != nil {
+				t.Fatalf("stream terminou: %v (último %s %s)", err, ev, data)
+			}
+			line = strings.TrimRight(line, "\n")
+			switch {
+			case strings.HasPrefix(line, "event: "):
+				ev = strings.TrimPrefix(line, "event: ")
+			case strings.HasPrefix(line, "data: "):
+				data = strings.TrimPrefix(line, "data: ")
+			case line == "" && ev != "":
+				return ev, data
+			}
+		}
+	}
+	if ev, data := next(); ev != "run" || !strings.Contains(data, `"status":"queued"`) {
+		t.Fatalf("primeiro evento: %s %s", ev, data)
+	}
 	if rr := do(s, http.MethodPost, "/api/cicd/runs/"+rl[0].ID+"/cancel", `{}`, admin); rr.Code != 200 || !strings.Contains(rr.Body.String(), `"status":"cancelled"`) {
 		t.Fatalf("cancel: %d %s", rr.Code, rr.Body.String())
+	}
+	sawCancel := false
+	for {
+		ev, data := next()
+		if ev == "run" && strings.Contains(data, `"status":"cancelled"`) {
+			sawCancel = true
+		}
+		if ev == "done" {
+			if !sawCancel || !strings.Contains(data, "cancelled") {
+				t.Fatalf("done sem cancelamento: %s", data)
+			}
+			break
+		}
+	}
+	oreq, _ := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/api/cicd/events", nil)
+	oreq.AddCookie(&http.Cookie{Name: "dockerpilot_token", Value: admin})
+	ores, err := http.DefaultClient.Do(oreq)
+	if err != nil || ores.StatusCode != 200 {
+		t.Fatalf("overview stream: %v", err)
+	}
+	ob := bufio.NewReader(ores.Body)
+	line, _ := ob.ReadString('\n')
+	for strings.HasPrefix(line, "retry") || strings.TrimSpace(line) == "" {
+		line, _ = ob.ReadString('\n')
+	}
+	ores.Body.Close()
+	if !strings.HasPrefix(line, "event: overview") {
+		t.Fatalf("overview stream: %q", line)
 	}
 
 	// Viewer reads, cannot write.

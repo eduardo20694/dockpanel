@@ -1,80 +1,23 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api } from '../api/client'
-import type { CIRun } from '../api/cicdTypes'
 import { useAuth } from '../context/AuthContext'
 import { PageShell, PageInner, PageHeader, Card, Btn, Section } from '../components/ui'
 import { RunStatusPill, StatusGlyph } from '../components/cicd'
 import { ago, duration, elapsed, isActive, refLabel, shortSha, triggerLabel } from '../lib/cicd'
 import { LoadingState, BackendError } from '../components/BackendState'
+import { useRunFeed } from '../lib/useRunFeed'
 
 export default function CIRunPage() {
   const { id = '' } = useParams()
   const navigate = useNavigate()
   const { user } = useAuth()
-  const [run, setRun] = useState<CIRun | null>(null)
-  const [error, setError] = useState('')
+  const { run, setRun, log, logDone, error, mode } = useRunFeed(id)
   const [actionError, setActionError] = useState('')
   const [busy, setBusy] = useState('')
   const [now, setNow] = useState(Date.now())
-  const [log, setLog] = useState('')
-  const [logDone, setLogDone] = useState(false)
-  const offset = useRef(0)
   const logRef = useRef<HTMLDivElement>(null)
   const stick = useRef(true)
-
-  // Run state: fast while active, then stop.
-  useEffect(() => {
-    let stop = false
-    let timer: ReturnType<typeof setTimeout>
-    setRun(null)
-    setLog('')
-    setLogDone(false)
-    offset.current = 0
-    async function tick() {
-      try {
-        const r = await api.cicd.runById(id)
-        if (stop) return
-        setRun(r)
-        setError('')
-        if (isActive(r)) timer = setTimeout(tick, 2000)
-      } catch (e: any) {
-        if (!stop) setError(e.message)
-      }
-    }
-    tick()
-    return () => {
-      stop = true
-      clearTimeout(timer)
-    }
-  }, [id])
-
-  // Log tail by offset.
-  useEffect(() => {
-    let stop = false
-    let timer: ReturnType<typeof setTimeout>
-    async function tail() {
-      try {
-        const c = await api.cicd.log(id, offset.current)
-        if (stop) return
-        if (c.text) setLog((prev) => (prev + c.text).slice(-2_000_000))
-        offset.current = c.next
-        if (c.done) {
-          setLogDone(true)
-          if (c.next < c.size) timer = setTimeout(tail, 50)
-          return
-        }
-      } catch {
-        // the run panel already shows errors
-      }
-      if (!stop) timer = setTimeout(tail, 1200)
-    }
-    tail()
-    return () => {
-      stop = true
-      clearTimeout(timer)
-    }
-  }, [id])
 
   useEffect(() => {
     if (!run || !isActive(run)) return
@@ -225,7 +168,16 @@ export default function CIRunPage() {
             )}
           </div>
 
-          <Section title="Log" className="mb-0" action={<span className="text-[11px] text-text-faint">{active ? (logDone ? '' : 'ao vivo') : 'concluído'}</span>}>
+          <Section title="Log" className="mb-0" action={
+              active && !logDone ? (
+                <span className="pill pill-live" title={mode === 'stream' ? 'Recebendo eventos do servidor em tempo real' : 'Atualizando a cada 1–2 s'}>
+                  <span className="pill-dot" />
+                  {mode === 'stream' ? 'ao vivo' : 'atualizando'}
+                </span>
+              ) : (
+                <span className="text-[11px] text-text-faint">{active ? '' : 'concluído'}</span>
+              )
+            }>
             <div
               className="log-view"
               ref={logRef}

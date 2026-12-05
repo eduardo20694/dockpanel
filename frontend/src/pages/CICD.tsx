@@ -1,10 +1,10 @@
-import { useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { api } from '../api/client'
 import type { CIOverview, Pipeline } from '../api/cicdTypes'
 import { PageShell, PageInner, PageHeader, Card, Btn, Section, Modal, Field, MetricCard, EmptyState } from '../components/ui'
 import { RunsTable, StatusGlyph } from '../components/cicd'
-import { usePoll } from '../lib/usePoll'
+import { useLiveStream } from '../lib/useLiveStream'
 import { ago, duration, refLabel, runStatusLabel } from '../lib/cicd'
 
 const emptyOverview: CIOverview = {
@@ -19,18 +19,42 @@ export default function CICD() {
   const [loaded, setLoaded] = useState(false)
   const [runFor, setRunFor] = useState<Pipeline | null>(null)
 
-  usePoll(() => {
-    Promise.all([api.cicd.overview(), api.cicd.pipelines()])
-      .then(([o, p]) => {
-        setOv(o)
+  const loadPipes = useCallback(() => {
+    api.cicd
+      .pipelines()
+      .then((p) => {
         setPipes(p || [])
         setError('')
       })
       .catch((e: Error) => setError(e.message))
       .finally(() => setLoaded(true))
-  }, [], 4000)
+  }, [])
+  useEffect(loadPipes, [loadPipes])
 
-  const live = ov.running + ov.queued + ov.waitingApproval
+  // The overview arrives over the event stream as runs change; the pipeline
+  // list (with each last run) is refreshed at most every 2 s behind it.
+  const pending = useRef<ReturnType<typeof setTimeout>>()
+  useEffect(() => () => clearTimeout(pending.current), [])
+  const live = useLiveStream(
+    '/cicd/events',
+    (event, data) => {
+      if (event !== 'overview') return
+      setOv(JSON.parse(data))
+      setLoaded(true)
+      if (!pending.current) {
+        pending.current = setTimeout(() => {
+          pending.current = undefined
+          loadPipes()
+        }, 2000)
+      }
+    },
+    () => {
+      api.cicd.overview().then(setOv).catch((e: Error) => setError(e.message))
+      loadPipes()
+    },
+  )
+
+  const active = ov.running + ov.queued + ov.waitingApproval
   const rate = ov.runs24h ? `${Math.round(ov.successRate * 100)}%` : '—'
 
   return (
@@ -41,7 +65,14 @@ export default function CICD() {
           eyebrow="Entrega contínua"
           title="CI/CD"
           description="Do push ao deploy: testes em contêiner, build da imagem e deploy em Docker ou Swarm, com health check e rollback automático."
-          badge={live > 0 ? <span className="pill pill-live"><span className="pill-dot" />{live} ativa{live > 1 ? 's' : ''}</span> : undefined}
+          badge={
+            active > 0 || live ? (
+              <span className="flex flex-wrap gap-2">
+                {active > 0 && <span className="pill pill-live"><span className="pill-dot" />{active} ativa{active > 1 ? 's' : ''}</span>}
+                {live && <span className="pill pill-idle" title="A tela atualiza sozinha quando uma execução muda"><span className="pill-dot" />tempo real</span>}
+              </span>
+            ) : undefined
+          }
           action={
             <div className="flex flex-wrap gap-2">
               <Link to="/git" className="btn-outline">Repositórios</Link>

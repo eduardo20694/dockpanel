@@ -175,6 +175,8 @@ Os passos `run` rodam em contêineres com o workspace em `/workspace`. Variávei
 
 Segredos do cofre no grupo do pipeline (`secretsFrom`, padrão `ci-<nome>`) viram variáveis de ambiente e são mascarados no log. `REGISTRY_USERNAME`, `REGISTRY_PASSWORD` e `REGISTRY_SERVER` fazem o login no registry para o push e para o deploy no Swarm.
 
+**Tempo real.** A tela da execução e o painel do CI/CD recebem eventos do servidor (SSE) em `GET /api/cicd/runs/<id>/events` (estado, log a partir de `?offset=` e `done`) e `GET /api/cicd/events` (resumo a cada mudança). O log aparece linha a linha, sem polling. As respostas levam `X-Accel-Buffering: no`, que o nginx da imagem respeita; atrás de outro proxy, desligue o buffering para esses caminhos. Se o stream não estiver disponível, a tela volta a consultar a cada 2 s sozinha.
+
 O deploy confere a saúde depois de subir. No compose, os contêineres precisam ficar de pé (e saudáveis, se houver healthcheck) sem reiniciar. No Swarm, o rolling update precisa convergir. Se não ficar saudável, o Dockpilot volta para a versão anterior e marca a execução como revertida. Com `requireApproval`, os testes e o build rodam e o deploy espera uma aprovação de até 24 horas. Quem disparou não aprova o próprio deploy, a não ser um admin. O resultado vai para o commit (GitHub, GitLab, Gitea), para os canais de notificação e para a auditoria.
 
 Variáveis:

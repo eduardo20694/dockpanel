@@ -16,6 +16,7 @@ import (
 func (s *Server) cicdRoutes() {
 	r := s.Router
 	r.Get("/api/cicd/overview", s.cicdOverview)
+	r.Get("/api/cicd/events", s.cicdEvents)
 	r.Get("/api/cicd/example", s.cicdExample)
 	r.Post("/api/cicd/validate", s.cicdValidate)
 
@@ -44,6 +45,7 @@ func (s *Server) cicdRoutes() {
 	r.Get("/api/cicd/runs", s.cicdRuns)
 	r.Get("/api/cicd/runs/{id}", s.cicdRun)
 	r.Get("/api/cicd/runs/{id}/log", s.cicdLog)
+	r.Get("/api/cicd/runs/{id}/events", s.cicdRunEvents)
 	r.Post("/api/cicd/runs/{id}/cancel", s.cicdCancel)
 	r.Post("/api/cicd/runs/{id}/approve", s.cicdApprove)
 	r.Post("/api/cicd/runs/{id}/retry", s.cicdRetry)

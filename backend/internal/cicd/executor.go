@@ -278,6 +278,8 @@ func (s *Service) execute(ctx context.Context, run Run) {
 		_ = s.st.saveRun(&run)
 		return
 	}
+	runID := run.ID
+	lg.notify = func() { s.st.hub.publish(runID) }
 	x := &execution{s: s, run: run, log: lg, cancel: cancel, loggedIn: map[string]bool{}}
 	defer lg.Close()
 

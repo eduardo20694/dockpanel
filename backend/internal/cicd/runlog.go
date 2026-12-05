@@ -21,6 +21,8 @@ type runLog struct {
 	partial   []byte
 	size      int64
 	truncated bool
+	// notify is called after text reaches the file.
+	notify func()
 }
 
 func openRunLog(path string) (*runLog, error) {
@@ -90,6 +92,9 @@ func (l *runLog) emit(chunk []byte) {
 	}
 	n, _ := l.f.WriteString(text)
 	l.size += int64(n)
+	if l.notify != nil {
+		l.notify()
+	}
 }
 
 // Flush writes a pending partial line.

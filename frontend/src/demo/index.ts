@@ -938,6 +938,93 @@ class DemoSocket {
   removeEventListener() {}
 }
 
+// ── CI/CD em tempo real (Server-Sent Events) ─────────────────────────────
+function sseResponse(start: (send: (event: string, data: unknown) => void, close: () => void) => () => void, signal?: AbortSignal | null): Response {
+  const enc = new TextEncoder()
+  let cleanup = () => {}
+  let closed = false
+  const stream = new ReadableStream<Uint8Array>({
+    start(ctrl) {
+      const send = (event: string, data: unknown) => {
+        if (!closed) ctrl.enqueue(enc.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`))
+      }
+      const close = () => {
+        if (closed) return
+        closed = true
+        cleanup()
+        ctrl.close()
+      }
+      cleanup = start(send, close)
+      signal?.addEventListener('abort', () => {
+        if (closed) return
+        closed = true
+        cleanup()
+        try {
+          ctrl.error(new DOMException('aborted', 'AbortError'))
+        } catch {
+          // already closed
+        }
+      })
+    },
+    cancel() {
+      closed = true
+      cleanup()
+    },
+  })
+  return new Response(stream, { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
+}
+
+const activeStatus = ['queued', 'running', 'waiting_approval']
+
+function runStream(id: string, offset: number, signal?: AbortSignal | null): Response {
+  return sseResponse((send, close) => {
+    let last = ''
+    let off = offset
+    const tick = () => {
+      const run = runById(id)
+      if (!run) {
+        send('error', { error: 'execução não encontrada' })
+        return close()
+      }
+      const raw = JSON.stringify(run)
+      if (raw !== last) {
+        send('run', run)
+        last = raw
+      }
+      const sim = sims.get(id)
+      const text = sim ? logText(sim) : staticLog(run)
+      if (text.length > off) {
+        send('log', { text: text.slice(off), offset: off, next: text.length })
+        off = text.length
+      }
+      if (!activeStatus.includes(run.status)) {
+        send('done', { status: run.status })
+        close()
+      }
+    }
+    const t = setInterval(tick, 400)
+    setTimeout(tick, 0)
+    return () => clearInterval(t)
+  }, signal)
+}
+
+function overviewStream(signal?: AbortSignal | null): Response {
+  return sseResponse((send) => {
+    let last = ''
+    const tick = () => {
+      const ov = overview()
+      const raw = JSON.stringify(ov)
+      if (raw !== last) {
+        send('overview', ov)
+        last = raw
+      }
+    }
+    const t = setInterval(tick, 1000)
+    setTimeout(tick, 0)
+    return () => clearInterval(t)
+  }, signal)
+}
+
 // ── Install ──────────────────────────────────────────────────────────────
 export function installDemo() {
   const realFetch = window.fetch.bind(window)
@@ -956,6 +1043,9 @@ export function installDemo() {
     await new Promise((r) => setTimeout(r, 60 + Math.random() * 140))
     const logs = p.match(/^\/containers\/([^/]+)\/logs$/)
     if (logs) return logStream(logs[1], init?.signal)
+    const runEvents = p.match(/^\/cicd\/runs\/([^/]+)\/events$/)
+    if (runEvents) return runStream(runEvents[1], Number(url.searchParams.get('offset')) || 0, init?.signal)
+    if (p === '/cicd/events') return overviewStream(init?.signal)
     if (p.match(/^\/reports\/.+\/pdf$/)) return new Response('PDF indisponível na demonstração', { status: 200 })
     try {
       const data = route(p, method, url, body)
