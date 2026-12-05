@@ -88,6 +88,7 @@ func (s *Server) environmentView(ctx context.Context) map[string]any {
 		}
 		view := discover.Classify(h.Kind, discover.ProbeEngine(ctx, cli, h.DockerHost))
 		h.Kind = view.Kind
+		h.DockerHost = dockerclient.RedactHost(h.DockerHost)
 		out = append(out, env{
 			HostConfig: h, DetectedKind: view.DetectedKind, Role: view.Role, Status: view.Status,
 			Detail: view.Detail, Capabilities: view.Capabilities, Manual: view.Manual,

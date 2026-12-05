@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 
 	"dockerpilot/internal/deploy"
+	"dockerpilot/internal/dockerclient"
 )
 
 func (s *Server) deployPresets(w http.ResponseWriter, r *http.Request) {
@@ -14,7 +15,7 @@ func (s *Server) deployPresets(w http.ResponseWriter, r *http.Request) {
 	for _, h := range s.Hosts.List() {
 		if h.ID == hostID {
 			if h.DockerHost != "" {
-				dockerHost = h.DockerHost
+				dockerHost = dockerclient.RedactHost(h.DockerHost)
 			}
 			break
 		}

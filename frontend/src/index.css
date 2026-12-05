@@ -396,6 +396,12 @@
     background: var(--c-overlay);
     border: 1px solid var(--c-border);
   }
+  .node-dot {
+    @apply w-2 h-2 rounded-full shrink-0;
+    background: var(--c-success-text);
+    box-shadow: 0 0 0 3px var(--c-success-muted), 0 0 12px var(--c-success-text);
+  }
+  .node-dot-down { background: var(--c-danger-text); box-shadow: 0 0 0 3px var(--c-danger-muted); }
   .preview-row { @apply flex flex-col sm:flex-row sm:items-start gap-3 px-5 py-4; }
   .preview-link {
     @apply inline-flex items-center gap-1.5 text-[12px] px-2.5 py-1 rounded-lg max-w-full truncate;

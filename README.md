@@ -97,6 +97,25 @@ O scan de CVE usa o binário `trivy` se ele estiver no PATH; sem ele, roda o con
 
 Papéis: `admin` administra pessoas e times; `operator` opera containers e stacks; `auditor` só lê, inclusive a trilha; `viewer` lê e não vê a trilha.
 
+## Subir num Docker Swarm (todos os nodes sozinhos)
+
+Num manager do cluster, na pasta do repositório:
+
+```bash
+./deploy/swarm/install.sh
+```
+
+O script cria a chave do agente (secret `dockpilot_agent_key`), gera `deploy/swarm/dockpilot.env` com o segredo das sessões, a chave do cofre e a senha do admin (mostrada uma vez) e sobe a stack `dockpilot` de [`deploy/swarm/dockpilot-stack.yml`](deploy/swarm/dockpilot-stack.yml):
+
+- `dockpilot_app`: o painel, num manager, lendo o cluster pelo socket dele;
+- `dockpilot_agent`: o agente em **todos** os nodes (`mode: global`), servindo o Docker de cada node só na rede overlay cifrada da stack, sem porta publicada e com a chave em cada pedido.
+
+O painel lê a lista de tarefas do agente no manager e registra cada node como um ambiente (`node-<hostname>`), sem configurar nada à mão. Um node que entra no cluster ganha o agente e aparece em até 20 s no seletor, com containers, logs, métricas, terminal, alertas e deploy; um node que sai, cai ou perde o agente some do seletor. A tela **Swarm** mostra o cluster inteiro: papel, líder, estado, disponibilidade, CPU, memória, versão do Docker, tarefas e o agente de cada node, com um botão para abrir o node. A mesma leitura está em `GET /api/swarm/discovery` (`POST /api/swarm/discovery/scan` lê agora) e na ferramenta MCP `swarm_cluster`.
+
+A imagem padrão é `ghcr.io/eduardo20694/dockpanel:latest`, que o CI publica para amd64 e arm64 a cada push na branch principal e em tags `v*`. Se o pacote for privado, faça `docker login ghcr.io` no manager antes (o script usa `--with-registry-auth`). Outras opções: `DOCKPILOT_IMAGE`, `DOCKPILOT_PORT` (padrão 8083) e `DOCKPILOT_STACK`. Para atualizar, rode o script de novo. Entre os nodes, a rede cifrada precisa do protocolo ESP (IP 50) liberado, além das portas do Swarm (2377/tcp, 7946/tcp+udp, 4789/udp). Com vários managers, fixe o painel num deles (comentário em `placement`) para o volume de dados não mudar de node.
+
+Sem o agente, o manager ainda mostra todos os nodes e as tarefas; só não abre o Docker de dentro de cada um. `DOCKERPILOT_SWARM_DISCOVERY=0` desliga a descoberta; `DOCKERPILOT_SWARM_AGENT` e `DOCKERPILOT_SWARM_AGENT_NETWORK` dão o nome do serviço e da rede do agente quando a stack tem outro nome.
+
 ## Desenvolvimento
 
 Go 1.25+ e Node 20+.
@@ -128,7 +147,7 @@ Ferramentas novas em relação ao painel antigo: `list_environments`, `list_user
 
 ## Descoberta do ambiente
 
-Com `kind` vazio ou `auto` em `DOCKERPILOT_HOSTS`, o Dockpilot lê o daemon. Sem Swarm, a experiência é Docker ou Podman (pelo socket `podman.sock` ou pelo nome que o daemon anuncia). Com Swarm ativo, um manager abre a gestão; um worker mostra o motivo e esconde essa gestão. `kind` (`docker`, `swarm`, `podman`) continua valendo quando a detecção não basta. Uma entrada antiga com `kind: kubernetes` é ignorada com um aviso no log. O seletor mostra tipo, papel, status e o motivo. `list_environments` devolve o mesmo.
+Com `kind` vazio ou `auto` em `DOCKERPILOT_HOSTS`, o Dockpilot lê o daemon. Sem Swarm, a experiência é Docker ou Podman (pelo socket `podman.sock` ou pelo nome que o daemon anuncia). Com Swarm ativo, um manager abre a gestão; um worker mostra o motivo e esconde essa gestão. `kind` (`docker`, `swarm`, `podman`) continua valendo quando a detecção não basta. Uma entrada antiga com `kind: kubernetes` é ignorada com um aviso no log. O seletor mostra tipo, papel, status e o motivo. `list_environments` devolve o mesmo. Num manager de Swarm com o agente instalado (veja *Subir num Docker Swarm*), cada node do cluster entra no seletor sozinho.
 
 ## CI/CD com git
 

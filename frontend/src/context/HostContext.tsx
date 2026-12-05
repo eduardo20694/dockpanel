@@ -24,6 +24,8 @@ interface HostContextValue {
   hostKind: string
   hostRole: string
   hostDetail: string
+  /** Reads the host list again (Swarm nodes come and go). */
+  refresh: () => void
 }
 
 const HostContext = createContext<HostContextValue>({
@@ -35,12 +37,14 @@ const HostContext = createContext<HostContextValue>({
   hostKind: 'docker',
   hostRole: '',
   hostDetail: '',
+  refresh: () => {},
 })
 
 export function HostProvider({ children }: { children: ReactNode }) {
   const [hosts, setHosts] = useState<DockerHost[]>([])
   const [hostId, setHostIdState] = useState(() => prefGet('host') || '')
   const [loading, setLoading] = useState(true)
+  const [version, setVersion] = useState(0)
 
   useEffect(() => {
     api.hosts
@@ -63,7 +67,7 @@ export function HostProvider({ children }: { children: ReactNode }) {
       })
       .catch(() => setHosts([]))
       .finally(() => setLoading(false))
-  }, [])
+  }, [version])
 
   function setHostId(id: string) {
     setHostIdState(id)
@@ -77,7 +81,7 @@ export function HostProvider({ children }: { children: ReactNode }) {
   const hostDetail = current?.detail || ''
 
   return (
-    <HostContext.Provider value={{ hosts, hostId, setHostId, loading, hostLabel, hostKind, hostRole, hostDetail }}>
+    <HostContext.Provider value={{ hosts, hostId, setHostId, loading, hostLabel, hostKind, hostRole, hostDetail, refresh: () => setVersion((v) => v + 1) }}>
       {children}
     </HostContext.Provider>
   )

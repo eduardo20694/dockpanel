@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -16,6 +17,25 @@ type HostConfig struct {
 	Label      string `json:"label"`
 	Kind       string `json:"kind,omitempty"`
 	DockerHost string `json:"dockerHost"`
+	// Source is "swarm" for nodes found by Swarm discovery; NodeID is then
+	// the node's id in the cluster.
+	Source string `json:"source,omitempty"`
+	NodeID string `json:"nodeId,omitempty"`
+}
+
+// RedactHost hides what a DOCKER_HOST may carry besides the address: the
+// key of a Dockpilot agent (its path) and any user:password.
+func RedactHost(h string) string {
+	u, err := url.Parse(h)
+	if err != nil || u.Host == "" || (u.Scheme != "tcp" && u.Scheme != "http" && u.Scheme != "https") {
+		return h
+	}
+	agent := u.Path != "" && u.Path != "/"
+	u.User, u.Path, u.RawPath, u.RawQuery = nil, "", "", ""
+	if agent {
+		return u.String() + " (agente)"
+	}
+	return u.String()
 }
 
 // isKubernetes marks entries left over from when Dockpilot also drove

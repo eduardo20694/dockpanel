@@ -50,7 +50,7 @@ Ordem sugerida:
 3. diagnose_container / scan_problems / security_audit / scan_image (Trivy) / compose_drift.
 4. search_logs — Log Center, não só o tail ao vivo.
 5. Escritas (container_action, create_stack, update_stack, rollback_stack, docker_proxy POST) respeitam DOCKERPILOT_READONLY e devem ser confirmadas pelo operador.
-6. Ambientes suportados: Docker standalone e Docker Swarm. Não há Kubernetes; não improvise kubectl.
+6. Ambientes suportados: Docker standalone e Docker Swarm. Não há Kubernetes; não improvise kubectl. Num Swarm, swarm_cluster mostra todos os nodes; cada node com o agente do Dockpilot vira um ambiente (host_id node-<hostname>) para containers, logs e métricas daquele node.
 7. list_audit mostra quem mudou o quê. create_user / create_team exigem papel de admin na API; aqui o processo MCP usa o diretório local.
 8. CI/CD com git: git_repos / git_refs / git_commits / git_file / git_compare para ler o código; cicd_pipelines e cicd_run para testar, construir a imagem e fazer o deploy (compose no Docker, stack ou service no Swarm) com rollback automático; cicd_run_status para acompanhar; cicd_approve, cicd_cancel, cicd_retry e cicd_redeploy (voltar a uma versão). cicd_validate checa um .dockpilot.yml; cicd_suggest_pipeline escreve a pipeline a partir do que há no repositório. Com previews ligado, cada pull request ganha um ambiente próprio: cicd_previews lista os links e cicd_preview_remove derruba um.
 9. gitops_*, secrets_*, image_updates, list_templates, create_guest_access e render_report cobrem repo, cofre, imagem, acesso temporário e relatório. container_exec grava o comando. Chave com escopo precisa de host_id e stack.

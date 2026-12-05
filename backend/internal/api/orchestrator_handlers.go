@@ -341,3 +341,25 @@ func (s *Server) swarmStackRemove(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, map[string]bool{"ok": true})
 }
+
+// swarmDiscovery is the cluster as the manager sees it: every node, its
+// agent and the host that opens it. Global, not tied to the selected host.
+func (s *Server) swarmDiscovery(w http.ResponseWriter, r *http.Request) {
+	if s.Nodes == nil {
+		writeJSON(w, swarm.DiscoveryState{Nodes: []swarm.DiscoveredNode{}})
+		return
+	}
+	writeJSON(w, s.Nodes.State())
+}
+
+func (s *Server) swarmDiscoveryScan(w http.ResponseWriter, r *http.Request) {
+	if s.Nodes == nil || !s.Nodes.Enabled() {
+		writeErr(w, errors.New("descoberta de nodes desligada (DOCKERPILOT_SWARM_DISCOVERY)"))
+		return
+	}
+	if err := s.Nodes.Scan(r.Context()); err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, s.Nodes.State())
+}

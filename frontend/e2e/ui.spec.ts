@@ -41,6 +41,15 @@ async function mockApi(page: Page, opts?: { anonymous?: boolean }) {
         { id: 'old', label: 'Servidor antigo', dockerHost: 'ssh://deploy@10.0.0.9', kind: 'docker', detectedKind: 'docker', status: 'offline', detail: 'Falha de conexão: connection refused' },
       ] })
     }
+    if (p.endsWith('/swarm/discovery') || p.endsWith('/swarm/discovery/scan')) {
+      const node = (id: string, hostname: string, role: string, agent: string, hostId?: string) => ({
+        id, hostname, role, leader: id === 'n1', state: 'ready', availability: 'active', engine: '27.3.1', cpus: 4, memoryBytes: 8 * 1024 ** 3, tasks: 2, agent, hostId,
+      })
+      return json({
+        enabled: true, manager: true, managerHost: 'swarm', service: 'dockpilot_agent', serviceFound: true, keyed: true, lastScan: new Date().toISOString(),
+        nodes: [node('n1', 'manager', 'manager', 'self', 'swarm'), node('n2', 'worker', 'worker', 'online', 'worker'), node('n3', 'worker-sem-agente', 'worker', 'missing')],
+      })
+    }
     if (p.endsWith('/swarm/nodes')) return json({ nodes: [{ id: 'n1', hostname: 'manager', role: 'manager', state: 'ready', leader: true }] })
     if (p.endsWith('/swarm/services')) return json({ services: [{ id: 's1', name: 'web', image: 'nginx:1.27', replicas: 2, running: 2, stack: 'loja' }] })
     if (p.endsWith('/swarm/stacks')) return json({ stacks: [{ name: 'loja', services: ['loja_web'] }] })
@@ -358,6 +367,17 @@ test('telas principais nos dois temas', async ({ page }) => {
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
     await shot(page, file)
   }
+
+  // The cluster: every node, its agent, and opening one switches the host.
+  await page.evaluate(() => localStorage.setItem('dockerpilot-host', 'swarm'))
+  await page.goto('/swarm')
+  await expect(page.getByText('worker-sem-agente')).toBeVisible()
+  await expect(page.getByText('sem agente', { exact: true })).toBeVisible()
+  await expect(page.getByText('2/3')).toBeVisible()
+  await page.getByRole('button', { name: 'Procurar nodes agora' }).click()
+  await page.getByRole('button', { name: 'Abrir', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Containers' })).toBeVisible()
+  expect(await page.evaluate(() => localStorage.getItem('dockerpilot-host'))).toBe('worker')
 
   await page.goto('/chaves')
   await page.getByRole('button', { name: 'Gerar chave' }).click()

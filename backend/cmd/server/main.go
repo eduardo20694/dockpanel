@@ -28,6 +28,7 @@ import (
 	"dockerpilot/internal/resolved"
 	"dockerpilot/internal/secrets"
 	"dockerpilot/internal/store"
+	"dockerpilot/internal/swarm"
 	"dockerpilot/internal/telegram"
 	"dockerpilot/internal/updates"
 
@@ -155,6 +156,18 @@ func main() {
 		ciSvc.Notify = func(severity, title, body string) { _ = notifier.SendSeverity(severity, title, body, nil) }
 		ciSvc.Start(ctx, cicd.StartOptions{Execute: true, Poll: true})
 	}
+	// On a Swarm manager, every node running the Dockpilot agent becomes a
+	// host by itself (see deploy/swarm).
+	agentKey, err := agent.ReadKey()
+	if err != nil {
+		log.Printf("aviso: chave do agente do Swarm: %v", err)
+	} else if agentKey != "" && !agent.ValidKey(agentKey) {
+		log.Printf("aviso: chave do agente do Swarm inválida (16 a 128 letras, números, - ou _); descoberta sem chave")
+		agentKey = ""
+	}
+	nodes := swarm.DiscoveryFromEnv(pool, agentKey)
+	go nodes.Run(ctx)
+
 	alerts.NewScanner(pool, notifier, st).Start(ctx)
 	telegram.NewFromEnv(pool, notifier).Start(ctx)
 	collector.New(pool, st).Start(ctx)
@@ -183,7 +196,7 @@ func main() {
 		Hosts: pool, Store: st, LogStore: logStore, Auth: authSvc,
 		Audit: auditLog, Orgs: orgs, Resolved: resolvedStore, DataDir: dataDir,
 		Keys: keys, GitOps: gitStore, Secrets: secretStore, Updates: updateSvc, Agents: agentHub, MFA: mfaStore,
-		CICD: ciSvc,
+		CICD: ciSvc, Nodes: nodes,
 	})
 
 	port := os.Getenv("PORT")

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 
+	"dockerpilot/internal/agent"
 	"dockerpilot/internal/discover"
 	"dockerpilot/internal/dockerclient"
 	"dockerpilot/internal/swarm"
@@ -49,6 +50,29 @@ func registerOrchestratorTools(s *server.MCPServer, pool *dockerclient.Pool) {
 		opts = append([]mcp.ToolOption{mcp.WithDescription(desc), mcp.WithString("host_id", mcp.Description("ambiente (list_environments)"))}, opts...)
 		s.AddTool(mcp.NewTool(name, opts...), fn)
 	}
+
+	// The cluster seen from the manager: one host per node that runs the
+	// Dockpilot agent, usable as host_id by every other tool.
+	key, _ := agent.ReadKey()
+	if !agent.ValidKey(key) {
+		key = ""
+	}
+	nodes := swarm.DiscoveryFromEnv(pool, key)
+	s.AddTool(mcp.NewTool("swarm_cluster",
+		mcp.WithDescription("Varre o Swarm a partir do manager e mostra todos os nodes: papel, líder, estado, disponibilidade, CPU, memória, engine, tarefas e o agente do Dockpilot (online, offline, missing). Cada node com agente vira um ambiente: use o hostId dele como host_id em containers, logs, métricas e deploy. Instalação do agente: deploy/swarm no repositório."),
+	), func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		if pool == nil || !nodes.Enabled() {
+			return mcp.NewToolResultError("descoberta de nodes desligada (DOCKERPILOT_SWARM_DISCOVERY)"), nil
+		}
+		if err := nodes.Scan(ctx); err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
+		st := nodes.State()
+		if !st.Manager {
+			return mcp.NewToolResultError("nenhum ambiente configurado é manager de um Swarm"), nil
+		}
+		return text(st), nil
+	})
 
 	add("swarm_nodes", "Lista os nós do Swarm no ambiente.", func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		cli, err := cliOf(ctx, req)

@@ -27,6 +27,10 @@ const wave = (i: number, base: number, amp: number, period: number, noise = 4) =
 const hosts = [
   { id: 'prod', label: 'Produção', dockerHost: '', kind: 'docker', detectedKind: 'docker', status: 'online', detail: 'Docker 26.1 · 8 CPUs · 16 GB. Sem Swarm ativo.', capabilities: ['containers', 'compose', 'imagens'] },
   { id: 'swarm', label: 'Cluster Swarm', dockerHost: 'tcp://10.0.1.10:2376', kind: 'swarm', detectedKind: 'swarm', role: 'manager', status: 'online', detail: 'Docker com Swarm ativo. Este nó é manager.', capabilities: ['containers', 'swarm'] },
+  // Nodes the Swarm discovery found (each runs the Dockpilot agent).
+  { id: 'node-manager-2', label: 'manager-2', dockerHost: 'tcp://10.0.9.3:9001 (agente)', kind: 'swarm', detectedKind: 'swarm', role: 'manager', status: 'online', detail: 'Docker com Swarm ativo. Este nó é manager. Descoberto pelo agente.', capabilities: ['containers', 'compose', 'imagens', 'swarm'], source: 'swarm' },
+  { id: 'node-worker-1', label: 'worker-1', dockerHost: 'tcp://10.0.9.4:9001 (agente)', kind: 'swarm', detectedKind: 'swarm', role: 'worker', status: 'online', detail: 'Docker com Swarm ativo. Este nó é worker. Descoberto pelo agente.', capabilities: ['containers', 'compose', 'imagens'], source: 'swarm' },
+  { id: 'node-worker-2', label: 'worker-2', dockerHost: 'tcp://10.0.9.5:9001 (agente)', kind: 'swarm', detectedKind: 'swarm', role: 'worker', status: 'online', detail: 'Docker com Swarm ativo. Este nó é worker. Descoberto pelo agente.', capabilities: ['containers', 'compose', 'imagens'], source: 'swarm' },
   { id: 'filial', label: 'Filial SP', dockerHost: 'ssh://deploy@10.0.2.4', kind: 'docker', detectedKind: 'docker', status: 'online', detail: 'Docker 25.0 via SSH.', capabilities: ['containers', 'compose'] },
   { id: 'old', label: 'Servidor antigo', dockerHost: 'ssh://deploy@10.0.0.9', kind: 'docker', detectedKind: 'docker', status: 'offline', detail: 'Falha de conexão: connection refused' },
 ]
@@ -523,6 +527,7 @@ const route: Handler = (p, method, url, body) => {
       { id: 'n3', hostname: 'worker-2', role: 'worker', state: 'ready', leader: false },
     ] }
   }
+  if (p === '/swarm/discovery' || p === '/swarm/discovery/scan') return swarmCluster()
   if (p === '/swarm/services') {
     return { services: [
       { id: 's1', name: 'pagamentos_api', image: 'registry.gitlab.com/acme/pagamentos:4e1d9a0', stack: 'pagamentos', mode: 'replicated', replicas: 3, running: 3 },
@@ -867,6 +872,26 @@ function staticLog(run: CIRun): string {
   if (run.status === 'rolled_back') lines.push(`${c(130)}↺ rollback: voltou para a imagem anterior e ficou saudável`)
   if (run.status === 'success') lines.push(`${c(run.durationSeconds || 90)}✔ execução #${run.number} concluída com sucesso`)
   return lines.join('\n') + '\n'
+}
+
+function swarmCluster() {
+  const GB = 1024 ** 3
+  const node = (id: string, hostname: string, role: string, extra: Record<string, unknown>) => ({
+    id, hostname, role, leader: false, state: 'ready', availability: 'active', engine: '27.3.1', os: 'linux', arch: 'x86_64',
+    cpus: role === 'manager' ? 4 : 8, memoryBytes: (role === 'manager' ? 8 : 32) * GB, tasks: 0, agent: 'online', ...extra,
+  })
+  return {
+    enabled: true, manager: true, managerHost: 'swarm', cluster: 'k3q9x1v7', service: 'dockpilot_agent', serviceFound: true, keyed: true,
+    lastScan: new Date(now() - 6_000).toISOString(),
+    nodes: [
+      node('n1', 'manager-1', 'manager', { leader: true, reachability: 'reachable', addr: '10.0.1.10', tasks: 4, agent: 'self', hostId: 'swarm' }),
+      node('n2', 'manager-2', 'manager', { reachability: 'reachable', addr: '10.0.1.11', tasks: 3, agentAddr: '10.0.9.3', hostId: 'node-manager-2' }),
+      node('n3', 'worker-1', 'worker', { addr: '10.0.1.21', tasks: 7, agentAddr: '10.0.9.4', hostId: 'node-worker-1' }),
+      node('n4', 'worker-2', 'worker', { addr: '10.0.1.22', tasks: 6, agentAddr: '10.0.9.5', hostId: 'node-worker-2' }),
+      node('n5', 'worker-3', 'worker', { addr: '10.0.1.23', tasks: 0, availability: 'drain', agent: 'missing', cpus: 16, memoryBytes: 64 * GB }),
+      node('n6', 'worker-gpu', 'worker', { addr: '10.0.1.30', state: 'down', tasks: 0, agent: 'offline', agentError: 'node down', engine: '26.1.4' }),
+    ],
+  }
 }
 
 class DemoError extends Error {

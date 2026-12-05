@@ -1,5 +1,6 @@
 import type { ContainerSummary, ImageSummary, VolumeSummary, NetworkSummary, NetworkInspect, StatFrame } from '../types'
 import { prefGet } from '../lib/prefs'
+import type { SwarmCluster } from './swarmTypes'
 import type { CIOverview, CIRun, GitCommit, GitRepo, LogChunk, Pipeline, PipelineInput, PipelineSuggestion, PreviewEnv, RemoteRef, RepoInput, SpecPreview, TreeEntry, ValidateResult } from './cicdTypes'
 
 const BASE = '/api'
@@ -71,6 +72,8 @@ export const api = {
     secrets: () => request<{ secrets: { id: string; name: string }[] }>('/swarm/secrets'),
     configs: () => request<{ configs: { id: string; name: string }[] }>('/swarm/configs'),
     stacks: () => request<{ stacks: { name: string; services: string[] }[] }>('/swarm/stacks'),
+    cluster: () => request<SwarmCluster>('/swarm/discovery'),
+    scan: () => request<SwarmCluster>('/swarm/discovery/scan', { method: 'POST', body: '{}' }),
   },
   hosts: {
     list: () => request<{ defaultHost: string; hosts: { id: string; label: string; dockerHost: string; kind?: string; detectedKind?: string; role?: string; status?: string; detail?: string; capabilities?: string[] }[] }>('/hosts'),

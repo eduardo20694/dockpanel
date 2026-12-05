@@ -1,20 +1,25 @@
 # Build local (o docker-compose.yml deste repositório já faz isso):
 #   docker build -t dockpilot:latest .
-# Publicar:
-#   docker build -t redecoop/dockpilot:<versão> . && docker push redecoop/dockpilot:<versão>
+# O CI publica ghcr.io/<dono>/<repositório> (amd64 e arm64) a cada push na
+# branch principal e em tags v*; deploy/swarm usa essa imagem.
 
-FROM golang:1.25-alpine AS backend-build
+# Go and the frontend build on the machine's own platform and cross-compile;
+# only the last stage runs per target (linux/amd64, linux/arm64).
+FROM --platform=$BUILDPLATFORM golang:1.25-alpine AS backend-build
+ARG TARGETOS
+ARG TARGETARCH
 WORKDIR /src
 ENV GOPROXY=https://proxy.golang.org,https://goproxy.io,direct
 ENV GOSUMDB=sum.golang.org
 COPY backend/go.mod backend/go.sum ./
 RUN for i in 1 2 3 4 5; do go mod download && break || sleep $((i * 3)); done
 COPY backend/ .
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /dockerpilot ./cmd/server \
- && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /dockerpilot-mcp ./cmd/mcp \
- && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /dockerpilot-agent ./cmd/agent
+ENV CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH
+RUN go build -trimpath -ldflags="-s -w" -o /dockerpilot ./cmd/server \
+ && go build -trimpath -ldflags="-s -w" -o /dockerpilot-mcp ./cmd/mcp \
+ && go build -trimpath -ldflags="-s -w" -o /dockerpilot-agent ./cmd/agent
 
-FROM node:20-alpine AS frontend-build
+FROM --platform=$BUILDPLATFORM node:20-alpine AS frontend-build
 WORKDIR /app
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci

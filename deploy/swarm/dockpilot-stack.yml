@@ -1,0 +1,113 @@
+# Dockpilot num Docker Swarm, enxergando todos os nodes sozinho.
+#
+#   ./install.sh                     (cria a chave do agente e sobe a stack)
+#
+# ou, à mão, num manager:
+#
+#   openssl rand -hex 32 | docker secret create dockpilot_agent_key -
+#   DOCKPANEL_JWT_SECRET=... DOCKPANEL_ADMIN_EMAIL=... DOCKPANEL_ADMIN_PASSWORD=... \
+#     docker stack deploy -c dockpilot-stack.yml dockpilot
+#
+# "app" é o painel: roda num manager e lê o cluster pelo socket dele.
+# "agent" roda em todos os nodes (modo global) e serve o Docker de cada node
+# ao painel só pela rede overlay cifrada "agentnet", que não é publicada nem
+# aceita outros containers. O painel descobre cada agente pela lista de
+# tarefas do Swarm: um node que entra aparece em até 20 s, com containers,
+# logs, métricas, terminal e alertas; um node que sai ou é drenado some.
+#
+# Num cluster com vários nodes a imagem precisa estar num registry que todos
+# alcancem (DOCKPILOT_IMAGE; o padrão é a publicada pelo CI do repositório).
+# Com mais de um manager, fixe o painel num deles (veja placement abaixo)
+# para o volume de dados não trocar de node. A rede do agente é cifrada
+# (IPsec): entre os nodes, o protocolo ESP (IP 50) precisa passar no firewall.
+
+version: "3.8"
+
+services:
+  app:
+    image: ${DOCKPILOT_IMAGE:-ghcr.io/eduardo20694/dockpanel:latest}
+    ports:
+      - target: 80
+        published: ${DOCKPILOT_PORT:-8083}
+        protocol: tcp
+        mode: ingress
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - data:/data
+    environment:
+      PORT: "8080"
+      DOCKPANEL_DATA_DIR: /data
+      DOCKPANEL_HOSTS: '[{"id":"manager","label":"Swarm manager","dockerHost":""}]'
+      DOCKPANEL_BACKUP_DIR: /data/backups
+      DOCKPANEL_JWT_SECRET: ${DOCKPANEL_JWT_SECRET:?defina DOCKPANEL_JWT_SECRET (32+ caracteres)}
+      DOCKPANEL_ADMIN_EMAIL: ${DOCKPANEL_ADMIN_EMAIL:-}
+      DOCKPANEL_ADMIN_PASSWORD: ${DOCKPANEL_ADMIN_PASSWORD:-}
+      DOCKPANEL_ADMIN_NAME: ${DOCKPANEL_ADMIN_NAME:-Administrador}
+      DOCKPANEL_SECRETS_KEY: ${DOCKPANEL_SECRETS_KEY:-}
+      DOCKERPILOT_PUBLIC_URL: ${DOCKERPILOT_PUBLIC_URL:-}
+      DOCKERPILOT_SWARM_AGENT: ${DOCKPILOT_STACK:-dockpilot}_agent
+      DOCKERPILOT_SWARM_AGENT_NETWORK: ${DOCKPILOT_STACK:-dockpilot}_agentnet
+      DOCKERPILOT_AGENT_KEY_FILE: /run/secrets/dockpilot_agent_key
+      TZ: ${TZ:-America/Sao_Paulo}
+    secrets:
+      - dockpilot_agent_key
+    networks:
+      - default
+      - agentnet
+    deploy:
+      replicas: 1
+      placement:
+        constraints:
+          - node.role == manager
+          # Com mais de um manager, fixe o node do volume de dados:
+          # - node.hostname == manager-1
+      restart_policy:
+        condition: any
+        delay: 5s
+      update_config:
+        order: stop-first
+      resources:
+        limits:
+          cpus: "1"
+          memory: 768M
+
+  agent:
+    image: ${DOCKPILOT_IMAGE:-ghcr.io/eduardo20694/dockpanel:latest}
+    entrypoint: ["/usr/local/bin/dockerpilot-agent", "--listen", ":9001"]
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    environment:
+      DOCKERPILOT_AGENT_KEY_FILE: /run/secrets/dockpilot_agent_key
+    secrets:
+      - dockpilot_agent_key
+    networks:
+      - agentnet
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/dockerpilot-agent", "--health", "--listen", ":9001"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    deploy:
+      mode: global
+      restart_policy:
+        condition: any
+        delay: 5s
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 64M
+
+networks:
+  agentnet:
+    driver: overlay
+    attachable: false
+    driver_opts:
+      encrypted: "true"
+
+volumes:
+  data:
+
+secrets:
+  dockpilot_agent_key:
+    external: true

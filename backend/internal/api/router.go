@@ -20,6 +20,7 @@ import (
 	"dockerpilot/internal/resolved"
 	"dockerpilot/internal/secrets"
 	"dockerpilot/internal/store"
+	"dockerpilot/internal/swarm"
 	"dockerpilot/internal/updates"
 
 	"github.com/docker/docker/errdefs"
@@ -43,6 +44,7 @@ type Server struct {
 	Agents   *agent.Hub
 	MFA      *auth.MFAStore
 	CICD     *cicd.Service
+	Nodes    *swarm.Discovery
 	rules    []notify.Rule
 	DataDir  string
 	Router   *chi.Mux
@@ -63,6 +65,7 @@ type Deps struct {
 	Agents   *agent.Hub
 	MFA      *auth.MFAStore
 	CICD     *cicd.Service
+	Nodes    *swarm.Discovery
 	DataDir  string
 }
 
@@ -74,7 +77,7 @@ func NewServerFromDeps(d Deps) *Server {
 		Hosts: d.Hosts, Store: d.Store, LogStore: d.LogStore, Auth: d.Auth,
 		Audit: d.Audit, Orgs: d.Orgs, Resolved: d.Resolved, DataDir: d.DataDir,
 		Keys: d.Keys, GitOps: d.GitOps, Secrets: d.Secrets, Updates: d.Updates, Agents: d.Agents, MFA: d.MFA,
-		CICD: d.CICD, Router: chi.NewRouter(),
+		CICD: d.CICD, Nodes: d.Nodes, Router: chi.NewRouter(),
 	}
 	s.routes()
 	return s
@@ -134,6 +137,8 @@ func (s *Server) routes() {
 
 	r.Get("/api/hosts", s.listHosts)
 	r.Get("/api/swarm/nodes", s.swarmNodes)
+	r.Get("/api/swarm/discovery", s.swarmDiscovery)
+	r.Post("/api/swarm/discovery/scan", s.swarmDiscoveryScan)
 	r.Get("/api/swarm/services", s.swarmServices)
 	r.Post("/api/swarm/services/{name}/scale", s.swarmScale)
 	r.Post("/api/swarm/services/{name}/update", s.swarmUpdate)
