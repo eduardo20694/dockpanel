@@ -2,12 +2,14 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log"
 	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"syscall"
+	"time"
 
 	"dockerpilot/internal/agent"
 	"dockerpilot/internal/alerts"
@@ -188,6 +190,23 @@ func main() {
 		port = "8080"
 	}
 
+	srv := &http.Server{
+		Addr:              ":" + port,
+		Handler:           server.Router,
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+	// SIGTERM (docker stop) cancels ctx: stop accepting requests, let the
+	// ones in flight finish, then return so the deferred cleanups run.
+	go func() {
+		<-ctx.Done()
+		shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancelShutdown()
+		_ = srv.Shutdown(shutdownCtx)
+	}()
+
 	log.Printf("dockpilot backend ouvindo em :%s", port)
-	log.Fatal(http.ListenAndServe(":"+port, server.Router))
+	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		log.Fatal(err)
+	}
+	log.Printf("dockpilot backend encerrado")
 }
