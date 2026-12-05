@@ -36,6 +36,8 @@ type Service struct {
 	proc   string
 	mu     sync.Mutex
 	active map[string]context.CancelFunc
+	// lastExpire is when idle previews were last checked (poll loop only).
+	lastExpire time.Time
 }
 
 // Open prepares DATA_DIR/cicd.
@@ -283,6 +285,15 @@ func (s *Service) DeletePipeline(orgID, id string) error {
 			return errors.New("a pipeline tem execução em andamento: cancele antes")
 		}
 	}
+	if list, err := s.Previews(orgID); err == nil {
+		for _, p := range list {
+			if p.PipelineID == id && p.Status != PreviewRemoved {
+				if _, err := s.RemovePreview(context.Background(), orgID, p.ID, "dockpilot", "pipeline apagada"); err != nil {
+					return fmt.Errorf("preview do PR #%d: %w", p.PR, err)
+				}
+			}
+		}
+	}
 	return s.st.DeletePipeline(orgID, id)
 }
 
@@ -439,7 +450,7 @@ func (s *Service) Enqueue(orgID string, t Trigger) (Run, bool, error) {
 	run := Run{
 		ID: newID("run_"), Number: number, PipelineID: p.ID, PipelineName: p.Name, OrgID: p.OrgID, RepoID: p.RepoID,
 		Ref: t.Ref, RefType: t.RefType, Commit: t.Commit, CommitMessage: clip(t.Message, 200), Author: clip(t.Author, 100),
-		PRNumber: t.PRNumber, Trigger: trigger, Actor: t.Actor, Status: StatusQueued,
+		PRNumber: t.PRNumber, Preview: t.Preview && t.RefType == "pr", BaseRef: t.BaseRef, Trigger: trigger, Actor: t.Actor, Status: StatusQueued,
 		DeployOnly: t.DeployOnly, SourceRunID: t.SourceRunID, HostID: p.HostID,
 		Steps:     []StepState{{Name: "checkout", Kind: "checkout", Status: StepPending}},
 		CreatedAt: time.Now().UTC(),
@@ -599,7 +610,7 @@ func (s *Service) Retry(orgID, id, actor string) (Run, error) {
 	}
 	run, _, err := s.Enqueue(orgID, Trigger{
 		PipelineID: r.PipelineID, Ref: r.Ref, RefType: r.RefType, Commit: r.Commit,
-		PRNumber: r.PRNumber, Message: r.CommitMessage, Author: r.Author, Trigger: "retry", Actor: actor,
+		PRNumber: r.PRNumber, Preview: r.Preview, BaseRef: r.BaseRef, Message: r.CommitMessage, Author: r.Author, Trigger: "retry", Actor: actor,
 		DeployOnly: r.DeployOnly, SourceRunID: r.SourceRunID,
 	})
 	return run, err
@@ -623,7 +634,7 @@ func (s *Service) Redeploy(orgID, id, actor string) (Run, error) {
 	}
 	run, _, err := s.Enqueue(orgID, Trigger{
 		PipelineID: r.PipelineID, Ref: r.Ref, RefType: r.RefType, Commit: r.Commit,
-		PRNumber: r.PRNumber, Message: r.CommitMessage, Author: r.Author, Trigger: "redeploy", Actor: actor,
+		PRNumber: r.PRNumber, Preview: r.Preview, BaseRef: r.BaseRef, Message: r.CommitMessage, Author: r.Author, Trigger: "redeploy", Actor: actor,
 		DeployOnly: true, SourceRunID: src.ID,
 	})
 	return run, err
@@ -725,6 +736,21 @@ func (s *Service) Webhook(repoID string, h http.Header, body []byte) (WebhookRes
 	case "ignored":
 		res.Ignored = ev.Reason
 		return res, nil
+	case "pr_closed":
+		n := 0
+		if c, err := s.st.load(); err == nil {
+			for _, p := range c.Previews {
+				if p.RepoID == r.ID && p.PR == ev.PRNumber && p.Status != PreviewRemoved {
+					n++
+				}
+			}
+		}
+		res.Ignored = ev.Reason
+		if n > 0 {
+			res.Ignored = fmt.Sprintf("%s: removendo %d preview(s)", ev.Reason, n)
+			go s.closePreviews(r.ID, ev.PRNumber, ev.Reason)
+		}
+		return res, nil
 	}
 	if len(ev.Repos) > 0 {
 		match := false
@@ -748,7 +774,11 @@ func (s *Service) Webhook(repoID string, h http.Header, body []byte) (WebhookRes
 		}
 		t := Trigger{
 			PipelineID: p.ID, Ref: ev.Ref, RefType: ev.RefType, Commit: ev.Commit, PRNumber: ev.PRNumber,
+			BaseRef: ev.BaseRef, Preview: p.WantsPreview(ev),
 			Message: ev.Message, Author: ev.Author, Trigger: "webhook", Actor: "webhook:" + r.Provider,
+		}
+		if ev.RefType == "pr" && p.Previews && ev.Fork {
+			res.Warning = strings.TrimSpace(res.Warning + "; " + p.Name + ": PR de fork roda os testes sem preview")
 		}
 		run, created, err := s.Enqueue("", t)
 		if err != nil {
@@ -787,6 +817,10 @@ func (s *Service) pollOnce(ctx context.Context) {
 	c, err := s.st.load()
 	if err != nil {
 		return
+	}
+	if time.Since(s.lastExpire) > 10*time.Minute {
+		s.lastExpire = time.Now()
+		s.expirePreviews(c)
 	}
 	repos := map[string]Repo{}
 	for _, r := range c.Repos {

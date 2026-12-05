@@ -2,7 +2,7 @@
 // Go backend and no Docker. Only a build with VITE_DEMO=1 loads this file
 // (the Vercel preview); the real product never does.
 
-import type { CIRun, GitRepo, Pipeline, StepState } from '../api/cicdTypes'
+import type { CIRun, GitRepo, Pipeline, PreviewEnv, StepState } from '../api/cicdTypes'
 import { logText, snapshot, type SimRun } from './sim'
 import { readSteps } from '../lib/specLite'
 
@@ -163,7 +163,7 @@ const repos: GitRepo[] = [
   { id: 'repo_3', orgId: 'default', name: 'acme/site', url: 'https://git.acme.dev/web/site.git', provider: 'gitea', defaultBranch: 'main', credentialSet: false, credentialEncrypted: false, webhookPath: '/api/cicd/webhook/repo_3', webhookSecretSet: true, createdAt: ago(40000), updatedAt: ago(2000), lastFetchAt: ago(120) },
 ]
 const pipelines: Pipeline[] = [
-  { id: 'pipe_1', orgId: 'default', name: 'loja-web', repoId: 'repo_1', enabled: true, hostId: 'prod', branches: ['main', 'release/*'], tags: 'v*', pullRequests: true, pollSeconds: 0, configPath: '.dockpilot.yml', requireApproval: true, autoRollback: true, reportStatus: true, notify: true, secretsFrom: 'ci-loja-web', createdAt: ago(90000), updatedAt: ago(60), repoName: 'acme/loja', repoUrl: 'https://github.com/acme/loja.git' },
+  { id: 'pipe_1', orgId: 'default', name: 'loja-web', repoId: 'repo_1', enabled: true, hostId: 'prod', branches: ['main', 'release/*'], tags: 'v*', pullRequests: true, previews: true, previewBaseUrl: 'https://preview.acme.dev', previewTtlHours: 168, pollSeconds: 0, configPath: '.dockpilot.yml', requireApproval: true, autoRollback: true, reportStatus: true, notify: true, secretsFrom: 'ci-loja-web', createdAt: ago(90000), updatedAt: ago(60), repoName: 'acme/loja', repoUrl: 'https://github.com/acme/loja.git' },
   { id: 'pipe_2', orgId: 'default', name: 'pagamentos', repoId: 'repo_2', enabled: true, hostId: 'swarm', branches: ['main'], tags: '', pullRequests: true, pollSeconds: 0, configPath: '.dockpilot.yml', requireApproval: false, autoRollback: true, reportStatus: true, notify: true, secretsFrom: 'ci-pagamentos', createdAt: ago(80000), updatedAt: ago(300), repoName: 'acme/pagamentos', repoUrl: 'git@gitlab.com:acme/pagamentos.git' },
   { id: 'pipe_3', orgId: 'default', name: 'site', repoId: 'repo_3', enabled: true, hostId: 'filial', branches: ['main'], tags: '', pullRequests: false, pollSeconds: 300, configPath: '.dockpilot.yml', requireApproval: false, autoRollback: true, reportStatus: false, notify: false, createdAt: ago(40000), updatedAt: ago(2000), repoName: 'acme/site', repoUrl: 'https://git.acme.dev/web/site.git' },
 ]
@@ -241,6 +241,10 @@ function staticRun(p: Pipeline, id: string, number: number, commit: (typeof comm
 const history: CIRun[] = [
   staticRun(pipelines[1], 'run_p9', 9, { ...commits[1], subject: 'Pix: QR code expira em 30 min' }, 'success', 18, 64),
   staticRun(pipelines[0], 'run_0', 11, commits[1], 'success', 42, 94),
+  staticRun(pipelines[0], 'run_pr58', 13, { ...commits[0], subject: 'Checkout em 1 clique' }, 'success', 26, 88, {
+    ref: 'pr-58', refType: 'pr', prNumber: 58, preview: true, baseRef: 'main', images: ['ghcr.io/acme/loja:pr-58-9f1c2ab'],
+    deploys: [{ type: 'compose', target: 'loja-web-pr-58', hostId: 'prod', image: 'ghcr.io/acme/loja:pr-58-9f1c2ab', at: ago(25), healthy: true, urls: ['api → https://preview.acme.dev:32791', 'web → https://preview.acme.dev:32790'] }],
+  }),
   staticRun(pipelines[1], 'run_p8', 8, { ...commits[2], subject: 'Webhook do PSP com retry exponencial' }, 'success', 75, 71),
   staticRun(pipelines[1], 'run_p7', 7, { ...commits[3], subject: 'Testa estorno parcial' }, 'failed', 180, 38, { error: 'passo testes: exit 1 (2 testes falharam)', ref: 'pr-41', refType: 'pr', prNumber: 41 }),
   staticRun(pipelines[0], 'run_x', 10, commits[3], 'rolled_back', 300, 131, { error: 'health check: loja-web reiniciou 3 vezes; voltou para a imagem anterior' }),
@@ -249,6 +253,24 @@ const history: CIRun[] = [
   staticRun(pipelines[0], 'run_9', 9, commits[4], 'success', 900, 102),
   staticRun(pipelines[1], 'run_p6', 6, { ...commits[5], subject: 'Limite de tentativas por cartão' }, 'success', 2100, 66),
   staticRun(pipelines[0], 'run_8', 8, commits[5], 'success', 3000, 99, { trigger: 'manual' }),
+]
+
+const previews: PreviewEnv[] = [
+  {
+    id: 'prv_58', orgId: 'default', pipelineId: 'pipe_1', pipelineName: 'loja-web', repoId: 'repo_1', pr: 58, title: 'Checkout em 1 clique', author: 'Ana Costa', baseRef: 'main',
+    type: 'compose', target: 'loja-web-pr-58', hostId: 'prod', commit: commits[0].sha, runId: 'run_pr58', status: 'active',
+    urls: ['api → https://preview.acme.dev:32791', 'web → https://preview.acme.dev:32790'], images: ['ghcr.io/acme/loja:pr-58-9f1c2ab'], createdAt: ago(190), updatedAt: ago(25),
+  },
+  {
+    id: 'prv_61', orgId: 'default', pipelineId: 'pipe_1', pipelineName: 'loja-web', repoId: 'repo_1', pr: 61, title: 'Busca com filtros por tamanho', author: 'Bia Souza', baseRef: 'main',
+    type: 'compose', target: 'loja-web-pr-61', hostId: 'prod', commit: commits[2].sha, status: 'failed',
+    error: 'preview não ficou saudável: web reiniciou 3 vezes (exit 1)', createdAt: ago(70), updatedAt: ago(64),
+  },
+  {
+    id: 'prv_52', orgId: 'default', pipelineId: 'pipe_1', pipelineName: 'loja-web', repoId: 'repo_1', pr: 52, title: 'Frete grátis acima de R$ 199', author: 'Rui Lima', baseRef: 'main',
+    type: 'compose', target: 'loja-web-pr-52', hostId: 'prod', commit: commits[3].sha, status: 'removed', removedReason: 'PR mergeado',
+    createdAt: ago(3000), updatedAt: ago(1500), removedAt: ago(1500),
+  },
 ]
 
 function allRuns(): CIRun[] {
@@ -758,6 +780,16 @@ function cicd(p: string, method: string, url: URL, body: Body): unknown {
     return {}
   }
 
+  if (p === '/previews') return previews
+  m = p.match(/^\/previews\/([^/]+)$/)
+  if (m && method === 'DELETE') {
+    const prv = previews.find((x) => x.id === m![1])
+    if (!prv) throw new DemoError(404, 'preview não encontrado')
+    Object.assign(prv, { status: 'removed', removedReason: 'removido manualmente', removedAt: new Date().toISOString(), updatedAt: new Date().toISOString(), urls: undefined, error: undefined })
+    previews.sort((a, b) => Number(a.status === 'removed') - Number(b.status === 'removed'))
+    return prv
+  }
+
   if (p === '/runs') {
     const pipeline = url.searchParams.get('pipeline')
     const status = url.searchParams.get('status')
@@ -818,7 +850,18 @@ function staticLog(run: CIRun): string {
     lines.push(`${c(i * 10)}━━ passo ${i + 1}/${steps.length} · ${s.name} (${s.kind}) ━━`)
     if (s.kind === 'run') lines.push('> vitest run', s.status === 'failed' ? ' ✗ src/estorno.test.ts > estorno parcial devolve o troco' : ' Tests  42 passed (42)')
     if (s.kind === 'build') lines.push(`#9 naming to ${run.images?.[0]} done`)
-    if (s.kind === 'deploy') lines.push('docker compose up -d', s.status === 'failed' ? `${c(i * 10 + 40)}✖ health check falhou: o container reiniciou 3 vezes` : ' Container web-1  Started')
+    if (s.kind === 'deploy' && run.preview) {
+      const d = run.deploys?.[0]
+      lines.push(
+        `${c(i * 10)}preview do PR #${run.prNumber}: projeto ${d?.target}, separado de produção`,
+        `${c(i * 10)}preview: web: container_name removido (o nome de produção ficaria em conflito)`,
+        `${c(i * 10)}preview: web: portas do host trocadas por portas aleatórias`,
+        `${c(i * 10)}preview: web: rotas do Traefik desligadas no preview (o domínio é o de produção)`,
+        `docker compose -p ${d?.target} up -d`,
+        ' Container web-1  Started',
+        ...(d?.urls || []).map((u) => `${c(i * 10 + 8)}preview: ${u}`),
+      )
+    } else if (s.kind === 'deploy') lines.push('docker compose up -d', s.status === 'failed' ? `${c(i * 10 + 40)}✖ health check falhou: o container reiniciou 3 vezes` : ' Container web-1  Started')
     lines.push(s.status === 'failed' ? `${c(i * 10 + 9)}✖ passo ${s.name} falhou` : `${c(i * 10 + 9)}passo ${s.name} ok`)
   })
   if (run.status === 'rolled_back') lines.push(`${c(130)}↺ rollback: voltou para a imagem anterior e ficou saudável`)

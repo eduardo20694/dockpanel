@@ -48,6 +48,7 @@ var mutatingTools = map[string]string{
 	"cicd_retry":          "/api/cicd/runs/x/retry",
 	"cicd_redeploy":       "/api/cicd/runs/x/redeploy",
 	"cicd_pipeline_save":  "/api/cicd/pipelines",
+	"cicd_preview_remove": "/api/cicd/previews/x",
 	"git_repo_add":        "/api/cicd/repos",
 }
 

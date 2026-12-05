@@ -98,6 +98,17 @@ func TestCICDToolsSDK(t *testing.T) {
 	if !strings.Contains(out, `"queued": 1`) {
 		t.Fatalf("overview: %s", out)
 	}
+	out, isErr, _ = callTool(t, c, "cicd_pipeline_save", map[string]any{"pipeline": "app-ci", "previews": "true", "preview_base_url": "https://pr.exemplo.com", "preview_ttl_hours": 24})
+	if isErr || !strings.Contains(out, `"previews": true`) || !strings.Contains(out, `"previewTtlHours": 24`) {
+		t.Fatalf("previews na pipeline: %s", out)
+	}
+	out, isErr, _ = callTool(t, c, "cicd_previews", map[string]any{"status": "active"})
+	if isErr || strings.TrimSpace(out) != "[]" {
+		t.Fatalf("previews: %s", out)
+	}
+	if out, isErr, _ = callTool(t, c, "cicd_preview_remove", map[string]any{"preview_id": "prv_nada"}); !isErr {
+		t.Fatalf("removeu preview inexistente: %s", out)
+	}
 }
 
 func TestScopedKeysCannotUseCICD(t *testing.T) {
@@ -116,6 +127,9 @@ func TestScopedKeysCannotUseCICD(t *testing.T) {
 	}
 	if err := apikey.AllowTool(apikey.Principal{Role: "operator"}, "cicd_approve"); err != nil {
 		t.Fatal("operator não aprova")
+	}
+	if apikey.AllowTool(viewer, "cicd_preview_remove") == nil || apikey.AllowTool(viewer, "cicd_previews") != nil {
+		t.Fatal("viewer e previews")
 	}
 }
 

@@ -7,6 +7,7 @@ import { RunStatusPill, StatusGlyph } from '../components/cicd'
 import { ago, duration, elapsed, isActive, refLabel, shortSha, triggerLabel } from '../lib/cicd'
 import { LoadingState, BackendError } from '../components/BackendState'
 import { useRunFeed } from '../lib/useRunFeed'
+import { PreviewLinks } from '../components/PreviewList'
 
 export default function CIRunPage() {
   const { id = '' } = useParams()
@@ -110,7 +111,16 @@ export default function CIRunPage() {
         )}
 
         <div className="run-meta mb-8">
-          <Meta label="Ref" value={<span className="ref-chip">{refLabel(run)}</span>} />
+          <Meta
+            label="Ref"
+            value={
+              <span className="flex flex-wrap gap-1.5">
+                <span className="ref-chip">{refLabel(run)}</span>
+                {run.baseRef && <span className="ref-chip">→ {run.baseRef}</span>}
+                {run.preview && <span className="ref-chip ref-chip-host" title="Este PR sobe num ambiente próprio, separado de produção">preview</span>}
+              </span>
+            }
+          />
           <Meta label="Commit" value={<span className="font-mono">{shortSha(run.commit)}</span>} />
           <Meta label="Autor" value={run.author || '—'} />
           <Meta label="Origem" value={`${triggerLabel[run.trigger] || run.trigger}${run.actor ? ` · ${run.actor}` : ''}`} />
@@ -160,6 +170,7 @@ export default function CIRunPage() {
                       <div className="min-w-0">
                         <div className="text-[13px] font-semibold text-text">{d.type} · {d.target}</div>
                         <div className="text-[11px] text-text-faint break-all">{d.hostId || 'host padrão'}{d.image ? ` · ${d.image}` : ''}</div>
+                        {d.urls?.length ? <div className="mt-2"><PreviewLinks urls={d.urls} /></div> : null}
                       </div>
                     </li>
                   ))}

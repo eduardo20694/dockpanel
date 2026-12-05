@@ -17,6 +17,7 @@ import (
 	"github.com/docker/docker/api/types/filters"
 	"github.com/docker/docker/api/types/image"
 	"github.com/docker/docker/api/types/swarm"
+	"github.com/docker/docker/api/types/volume"
 )
 
 // liveEnv needs git and a Docker daemon with busybox:1.36; otherwise skips.
@@ -489,5 +490,117 @@ func TestLivePullRequestIsIsolated(t *testing.T) {
 	list, _ := c.CLI.ContainerList(ctx, container.ListOptions{All: true, Filters: filters.NewArgs(filters.Arg("label", "com.docker.compose.project=dpcitestpr"))})
 	if len(list) != 0 {
 		t.Fatalf("%d container(s) do PR no host", len(list))
+	}
+}
+
+func TestLivePreviewEnvironment(t *testing.T) {
+	svc, pool := liveEnv(t)
+	c, _ := pool.Get("local")
+	ctx := context.Background()
+	project := "dpcitestprv-pr-5"
+	byProject := func(name string) []types.Container {
+		list, _ := c.CLI.ContainerList(ctx, container.ListOptions{All: true, Filters: filters.NewArgs(filters.Arg("label", "com.docker.compose.project="+name))})
+		return list
+	}
+	defer func() {
+		for _, ct := range byProject(project) {
+			_ = c.CLI.ContainerRemove(ctx, ct.ID, container.RemoveOptions{Force: true})
+		}
+		imgs, _ := c.CLI.ImageList(ctx, image.ListOptions{Filters: filters.NewArgs(filters.Arg("reference", "dockpilot-citest/prv"))})
+		for _, im := range imgs {
+			_, _ = c.CLI.ImageRemove(ctx, im.ID, image.RemoveOptions{Force: true, PruneChildren: true})
+		}
+	}()
+	g := newGitRepo(t, map[string]string{
+		"Dockerfile": "FROM busybox:1.36\nRUN mkdir -p /www && echo base > /www/index.html\nCMD [\"httpd\", \"-f\", \"-p\", \"80\", \"-h\", \"/www\"]\n",
+		// Production's fixed port and name would clash with a second copy.
+		"docker-compose.yml": "name: loja\nservices:\n  web:\n    image: ${DOCKPILOT_IMAGE}\n    container_name: loja-web\n    ports: [\"18089:80\"]\n    volumes: [dados:/dados]\n" +
+			"    labels: [traefik.enable=true, traefik.http.routers.loja.rule=Host(`loja.com`)]\nvolumes:\n  dados: {}\n",
+		".dockpilot.yml": "steps:\n  - name: imagem\n    build: {image: dockpilot-citest/prv}\n" +
+			"  - name: producao\n    only: [main]\n    deploy: {type: compose, project: dpcitestprv, healthTimeout: 30}\n" +
+			"  - name: service-nao\n    only: [main]\n    deploy: {type: service, service: nada}\n",
+	})
+	g.git(g.work, "checkout", "--quiet", "-b", "feature")
+	head := g.commit("PR com página nova", map[string]string{"Dockerfile": "FROM busybox:1.36\nRUN mkdir -p /www && echo pr-5 > /www/index.html\nCMD [\"httpd\", \"-f\", \"-p\", \"80\", \"-h\", \"/www\"]\n"})
+	g.git(g.work, "push", "--quiet", "origin", "feature")
+
+	repo, _, err := svc.CreateRepo("", "ana", RepoInput{URL: "file://" + g.bare})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := svc.CreatePipeline("", "ana", PipelineInput{Name: "citestprv", RepoID: repo.ID, HostID: ptr("local"), Previews: ptr(true), RequireApproval: ptr(true)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	svc.Start(runCtx, StartOptions{Execute: true})
+
+	run, _, err := svc.Enqueue("", Trigger{PipelineID: p.ID, RefType: "pr", PRNumber: 5, BaseRef: "main", Preview: true, Commit: head, Message: "PR com página nova", Trigger: "webhook"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := waitRun(t, svc, run.ID, 3*time.Minute)
+	text := runLogText(svc, run.ID)
+	if r.Status != StatusSuccess || !r.Preview {
+		t.Fatalf("%s %s\n%s", r.Status, r.Error, text)
+	}
+	for _, want := range []string{"preview do PR #5", "container_name removido", "portas do host trocadas", "Traefik desligadas", "deploy de service atualiza produção", "preview: web → http://localhost:"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("log sem %q:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "aprovação") && strings.Contains(text, "aguardando") {
+		t.Errorf("preview esperou aprovação:\n%s", text)
+	}
+	if len(r.Deploys) != 1 || r.Deploys[0].Target != project || len(r.Deploys[0].URLs) != 1 {
+		t.Fatalf("deploys: %+v", r.Deploys)
+	}
+	if n := len(byProject(project)); n != 1 {
+		t.Fatalf("%d containers no preview", n)
+	}
+	if n := len(byProject("dpcitestprv")) + len(byProject("loja")); n != 0 {
+		t.Fatalf("o preview mexeu no projeto de produção (%d)", n)
+	}
+	list, _ := svc.Previews("")
+	if len(list) != 1 || list[0].Status != PreviewActive || list[0].PR != 5 || list[0].Target != project || list[0].Title != "PR com página nova" {
+		t.Fatalf("previews: %+v", list)
+	}
+
+	// The link really serves the PR's code.
+	port := r.Deploys[0].URLs[0][strings.LastIndex(r.Deploys[0].URLs[0], ":")+1:]
+	body := ""
+	for i := 0; i < 20 && !strings.Contains(body, "pr-5"); i++ {
+		out, _ := exec.Command("wget", "-qO-", "http://127.0.0.1:"+port+"/").CombinedOutput()
+		body = string(out)
+		time.Sleep(250 * time.Millisecond)
+	}
+	if !strings.Contains(body, "pr-5") {
+		t.Errorf("o link do preview não respondeu com o código do PR: %q", body)
+	}
+
+	// Closing the PR tears everything down.
+	if got := svc.closePreviews(repo.ID, 5, "PR mergeado"); len(got) != 1 {
+		_, err := svc.RemovePreview(ctx, "", list[0].ID, "t", "x")
+		t.Fatalf("closePreviews: %v %v", got, err)
+	}
+	if vols, _ := c.CLI.VolumeList(ctx, volume.ListOptions{Filters: filters.NewArgs(filters.Arg("label", "com.docker.compose.project="+project))}); len(vols.Volumes) != 0 {
+		t.Errorf("sobraram %d volumes do preview", len(vols.Volumes))
+	}
+	if n := len(byProject(project)); n != 0 {
+		t.Fatalf("sobraram %d containers do preview", n)
+	}
+	if _, _, err := c.CLI.ImageInspectWithRaw(ctx, r.Images[0]); err == nil {
+		t.Errorf("a imagem do preview ficou: %s", r.Images[0])
+	}
+	list, _ = svc.Previews("")
+	if len(list) != 1 || list[0].Status != PreviewRemoved || list[0].RemovedWhy != "PR mergeado" {
+		t.Fatalf("depois de fechar: %+v", list)
+	}
+	if _, err := os.Stat(filepath.Join(svc.Dir(), "deploy", p.ID)); err == nil {
+		entries, _ := os.ReadDir(filepath.Join(svc.Dir(), "deploy", p.ID))
+		if len(entries) != 0 {
+			t.Errorf("arquivos do preview ficaram: %v", entries)
+		}
 	}
 }

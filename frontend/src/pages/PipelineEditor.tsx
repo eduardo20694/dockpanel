@@ -21,6 +21,9 @@ type Form = {
   branches: string
   tags: string
   pullRequests: boolean
+  previews: boolean
+  previewBaseUrl: string
+  previewTtlHours: number
   pollSeconds: number
   configPath: string
   specYaml: string
@@ -32,14 +35,15 @@ type Form = {
 }
 
 const blank: Form = {
-  name: '', repoId: '', enabled: true, hostId: '', branches: 'main', tags: '', pullRequests: false, pollSeconds: 0,
+  name: '', repoId: '', enabled: true, hostId: '', branches: 'main', tags: '', pullRequests: false, previews: false, previewBaseUrl: '', previewTtlHours: 168, pollSeconds: 0,
   configPath: '.dockpilot.yml', specYaml: '', requireApproval: false, autoRollback: true, reportStatus: true, notify: true, secretsFrom: '',
 }
 
 function toForm(p: Pipeline): Form {
   return {
     name: p.name, repoId: p.repoId, enabled: p.enabled, hostId: p.hostId || '', branches: (p.branches || []).join(', '),
-    tags: p.tags || '', pullRequests: p.pullRequests, pollSeconds: p.pollSeconds, configPath: p.configPath,
+    tags: p.tags || '', pullRequests: p.pullRequests, previews: !!p.previews, previewBaseUrl: p.previewBaseUrl || '',
+    previewTtlHours: p.previewTtlHours || 168, pollSeconds: p.pollSeconds, configPath: p.configPath,
     specYaml: p.specYaml || '', requireApproval: p.requireApproval, autoRollback: p.autoRollback,
     reportStatus: p.reportStatus, notify: p.notify, secretsFrom: p.secretsFrom || '',
   }
@@ -49,7 +53,8 @@ function toInput(f: Form): PipelineInput {
   return {
     name: f.name.trim(), repoId: f.repoId, enabled: f.enabled, hostId: f.hostId,
     branches: f.branches.split(',').map((b) => b.trim()).filter(Boolean), tags: f.tags.trim(),
-    pullRequests: f.pullRequests, pollSeconds: Number(f.pollSeconds) || 0, configPath: f.configPath.trim(),
+    pullRequests: f.pullRequests, previews: f.previews, previewBaseUrl: f.previewBaseUrl.trim(),
+    previewTtlHours: Number(f.previewTtlHours) || 0, pollSeconds: Number(f.pollSeconds) || 0, configPath: f.configPath.trim(),
     specYaml: f.specYaml, requireApproval: f.requireApproval, autoRollback: f.autoRollback,
     reportStatus: f.reportStatus, notify: f.notify, secretsFrom: f.secretsFrom.trim(),
   }
@@ -288,7 +293,25 @@ export default function PipelineEditor() {
                       <input className="input" type="number" min={0} value={form.pollSeconds} onChange={(e) => set('pollSeconds', Number(e.target.value))} />
                     </Field>
                   </div>
-                  <Toggle label="Pull requests" hint="Testa PRs que apontam para as branches acima (sem deploy)." checked={form.pullRequests} onChange={(v) => set('pullRequests', v)} />
+                  <div className="divide-y divide-border-subtle">
+                    <Toggle label="Pull requests" hint="Testa PRs que apontam para as branches acima (sem deploy), inclusive de fork." checked={form.pullRequests} onChange={(v) => set('pullRequests', v)} />
+                    <Toggle
+                      label="Ambientes de preview por PR"
+                      hint="Cada PR do próprio repositório sobe num compose ou stack só dele, com portas aleatórias e sem tocar em produção. Sai quando o PR fecha."
+                      checked={form.previews}
+                      onChange={(v) => set('previews', v)}
+                    />
+                  </div>
+                  {form.previews && (
+                    <div className="grid sm:grid-cols-[1fr_180px] gap-4">
+                      <Field label="Endereço dos previews" hint="Início dos links, ex. http://preview.empresa.com. Vazio usa o host do deploy.">
+                        <input className="input" value={form.previewBaseUrl} onChange={(e) => set('previewBaseUrl', e.target.value)} placeholder="http://preview.empresa.com" />
+                      </Field>
+                      <Field label="Remover sem uso após (h)" hint="Padrão 168 (7 dias).">
+                        <input className="input" type="number" min={1} max={2160} value={form.previewTtlHours} onChange={(e) => set('previewTtlHours', Number(e.target.value))} />
+                      </Field>
+                    </div>
+                  )}
                 </Card>
 
                 <Card className="p-6 space-y-4">

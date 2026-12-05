@@ -39,15 +39,19 @@ func VerifyWebhook(h http.Header, body []byte, secret string) error {
 
 // HookEvent is what a push or pull request webhook means for CI.
 type HookEvent struct {
-	Kind     string // push, tag, pull_request, ping, ignored
+	Kind     string // push, tag, pull_request, pr_closed, ping, ignored
 	Ref      string // branch, tag or pr-N
 	RefType  string // branch, tag, pr
 	Commit   string
 	Message  string
 	Author   string
 	PRNumber int
-	Repos    []string
-	Reason   string
+	// BaseRef is the branch a pull request targets; Fork is set when its
+	// code comes from another repository.
+	BaseRef string
+	Fork    bool
+	Repos   []string
+	Reason  string
 }
 
 // ParseWebhook reads GitHub, GitLab and Gitea push, tag and pull request
@@ -125,9 +129,19 @@ func parsePush(raw map[string]any, ev HookEvent) HookEvent {
 
 func parsePR(raw map[string]any, ev HookEvent) HookEvent {
 	ev.Kind, ev.RefType = "pull_request", "pr"
+	closed := false
 	if pr, ok := raw["pull_request"].(map[string]any); ok { // GitHub, Gitea
 		action := str(raw["action"])
-		if action != "opened" && action != "synchronize" && action != "synchronized" && action != "reopened" {
+		switch action {
+		case "opened", "synchronize", "synchronized", "reopened":
+		case "closed":
+			closed = true
+			if merged, _ := pr["merged"].(bool); merged {
+				ev.Reason = "PR mergeado"
+			} else {
+				ev.Reason = "PR fechado"
+			}
+		default:
 			ev.Kind = "ignored"
 			ev.Reason = "ação de PR " + action + " não dispara pipeline"
 			return ev
@@ -136,16 +150,27 @@ func parsePR(raw map[string]any, ev HookEvent) HookEvent {
 		if ev.PRNumber == 0 {
 			ev.PRNumber = num(raw["number"])
 		}
-		if head, ok := pr["head"].(map[string]any); ok {
+		head, _ := pr["head"].(map[string]any)
+		base, _ := pr["base"].(map[string]any)
+		if head != nil {
 			ev.Commit = str(head["sha"])
 		}
+		if base != nil {
+			ev.BaseRef = str(base["ref"])
+		}
+		ev.Fork = forkPR(head, base)
 		ev.Message = firstLine(str(pr["title"]))
 		if u, ok := pr["user"].(map[string]any); ok {
 			ev.Author = firstNonEmpty(str(u["login"]), str(u["username"]))
 		}
 	} else if attrs, ok := raw["object_attributes"].(map[string]any); ok { // GitLab
 		action := str(attrs["action"])
-		if action != "open" && action != "update" && action != "reopen" {
+		switch action {
+		case "open", "update", "reopen":
+		case "close", "merge":
+			closed = true
+			ev.Reason = map[string]string{"close": "MR fechado", "merge": "MR mergeado"}[action]
+		default:
 			ev.Kind = "ignored"
 			ev.Reason = "ação de MR " + action + " não dispara pipeline"
 			return ev
@@ -154,10 +179,23 @@ func parsePR(raw map[string]any, ev HookEvent) HookEvent {
 		if lc, ok := attrs["last_commit"].(map[string]any); ok {
 			ev.Commit = str(lc["id"])
 		}
+		ev.BaseRef = str(attrs["target_branch"])
+		src, tgt := num(attrs["source_project_id"]), num(attrs["target_project_id"])
+		ev.Fork = src != 0 && tgt != 0 && src != tgt
 		ev.Message = firstLine(str(attrs["title"]))
 		if u, ok := raw["user"].(map[string]any); ok {
 			ev.Author = firstNonEmpty(str(u["username"]), str(u["name"]))
 		}
+	}
+	if closed {
+		if ev.PRNumber == 0 {
+			ev.Kind = "ignored"
+			ev.Reason = "PR sem número"
+			return ev
+		}
+		ev.Kind = "pr_closed"
+		ev.Ref = "pr-" + strconv.Itoa(ev.PRNumber)
+		return ev
 	}
 	if ev.PRNumber == 0 || ev.Commit == "" {
 		ev.Kind = "ignored"
@@ -166,6 +204,28 @@ func parsePR(raw map[string]any, ev HookEvent) HookEvent {
 	}
 	ev.Ref = "pr-" + strconv.Itoa(ev.PRNumber)
 	return ev
+}
+
+// forkPR tells whether the head of a GitHub/Gitea pull request lives in
+// another repository. A head without repository (deleted fork) counts as
+// a fork; a payload without either side (older Gitea) does not.
+func forkPR(head, base map[string]any) bool {
+	if head == nil || base == nil {
+		return false
+	}
+	hr, hok := head["repo"].(map[string]any)
+	br, bok := base["repo"].(map[string]any)
+	if !bok {
+		return false
+	}
+	if !hok || hr == nil {
+		_, present := head["repo"]
+		return present
+	}
+	if hid, bid := num(hr["id"]), num(br["id"]); hid != 0 && bid != 0 {
+		return hid != bid
+	}
+	return !strings.EqualFold(str(hr["full_name"]), str(br["full_name"]))
 }
 
 func hookRepos(raw map[string]any) []string {
@@ -239,7 +299,15 @@ func (p Pipeline) Wants(ev HookEvent) bool {
 	case "tag":
 		return p.Tags != "" && MatchRef([]string{p.Tags}, ev.Ref)
 	case "pr":
-		return p.PullRequests
+		return p.PullRequests || p.WantsPreview(ev)
 	}
 	return false
+}
+
+// WantsPreview: the pull request gets an environment of its own. Only for
+// pull requests from the same repository (a fork's code never deploys) into
+// one of the pipeline's branches.
+func (p Pipeline) WantsPreview(ev HookEvent) bool {
+	return p.Enabled && p.Previews && ev.RefType == "pr" && !ev.Fork &&
+		(ev.BaseRef == "" || MatchRef(p.Branches, ev.BaseRef))
 }

@@ -61,7 +61,7 @@ Não reimplementamos Edge nem o catálogo inteiro de ~380 rotas do Portainer, e 
 | Log Center | Busca, incidentes, retenção em `/api/logs/incidents/retention` |
 | Organização | Pessoas, times, SSO, custo, auditoria |
 | Deploy | `docker compose` e drift |
-| CI/CD | Pipelines por push, tag ou pull request: testes em contêiner, build da imagem, deploy em compose ou Swarm com health check e rollback |
+| CI/CD | Pipelines por push, tag ou pull request: testes em contêiner, build da imagem, deploy em compose ou Swarm com health check e rollback, e um ambiente de preview por pull request |
 | Repositórios | Git conectado (GitHub, GitLab, Gitea ou qualquer remoto): branches, commits, arquivos, comparação e webhook |
 | MCP | As mesmas capacidades para Cursor, Claude e outros clientes stdio |
 
@@ -171,11 +171,21 @@ steps:
       healthTimeout: 2m          # segundos (120) ou duração (2m)
 ```
 
-Os passos `run` rodam em contêineres com o workspace em `/workspace`. Variáveis disponíveis: `CI`, `DOCKPILOT_COMMIT`, `DOCKPILOT_COMMIT_SHORT`, `DOCKPILOT_REF`, `DOCKPILOT_REF_TYPE`, `DOCKPILOT_TAG`, `DOCKPILOT_RUN`, `DOCKPILOT_RUN_ID`, `DOCKPILOT_PIPELINE`, `DOCKPILOT_REPO`, `DOCKPILOT_PR` e `DOCKPILOT_IMAGE` (a última imagem construída). Nas strings valem `{{sha}}`, `{{short}}`, `{{ref}}`, `{{branch}}`, `{{tag}}`, `{{run}}`, `{{pipeline}}` e `{{image}}`.
+Os passos `run` rodam em contêineres com o workspace em `/workspace`. Variáveis disponíveis: `CI`, `DOCKPILOT_COMMIT`, `DOCKPILOT_SHORT`, `DOCKPILOT_REF`, `DOCKPILOT_REF_TYPE`, `DOCKPILOT_TAG`, `DOCKPILOT_RUN`, `DOCKPILOT_RUN_ID`, `DOCKPILOT_PIPELINE`, `DOCKPILOT_REPO`, `DOCKPILOT_PR`, `DOCKPILOT_PREVIEW` (`1` nas execuções de preview) e `DOCKPILOT_IMAGE` (a última imagem construída). Nas strings valem `{{sha}}`, `{{short}}`, `{{ref}}`, `{{branch}}`, `{{tag}}`, `{{run}}`, `{{pipeline}}` e `{{image}}`.
 
 Segredos do cofre no grupo do pipeline (`secretsFrom`, padrão `ci-<nome>`) viram variáveis de ambiente e são mascarados no log. `REGISTRY_USERNAME`, `REGISTRY_PASSWORD` e `REGISTRY_SERVER` fazem o login no registry para o push e para o deploy no Swarm.
 
 **Tempo real.** A tela da execução e o painel do CI/CD recebem eventos do servidor (SSE) em `GET /api/cicd/runs/<id>/events` (estado, log a partir de `?offset=` e `done`) e `GET /api/cicd/events` (resumo a cada mudança). O log aparece linha a linha, sem polling. As respostas levam `X-Accel-Buffering: no`, que o nginx da imagem respeita; atrás de outro proxy, desligue o buffering para esses caminhos. Se o stream não estiver disponível, a tela volta a consultar a cada 2 s sozinha.
+
+**Previews por pull request.** Com *Ambientes de preview por PR* ligado na pipeline (`previews: true`), cada pull request do próprio repositório para uma das branches da pipeline roda os testes, constrói a imagem (`pr-<n>-<commit>`, sem push) e sobe num ambiente só dele, ao lado de produção: projeto compose ou stack `<nome>-pr-<n>`. Os passos de deploy que rodam são os que a branch de destino rodaria (o `only:` é comparado com ela); `type: service` é pulado, porque atualizaria o serviço de produção. Antes de subir, o Dockpilot reescreve uma cópia do compose:
+
+- portas fixas do host (`80:8080`) viram portas aleatórias, e o link de cada serviço aparece na execução e na tela do CI/CD (`<endereço dos previews>:<porta>`; sem endereço, o host do deploy);
+- `container_name` e o `name:` do topo saem; rotas do Traefik ficam desligadas (`traefik.enable=false`), porque o domínio é o de produção;
+- pastas do host e volumes `external` viram volumes do próprio preview, sem os dados de produção;
+- no Swarm, cada serviço roda uma réplica (`global` vira `replicated`);
+- compose com `privileged`, socket do Docker ou `network_mode`/`pid`/`ipc: host` é recusado.
+
+Um novo push no PR atualiza o mesmo ambiente. Quando o PR é fechado ou mergeado (webhook do GitHub, GitLab ou Gitea), as execuções dele são canceladas e o ambiente sai: containers, rede, volumes, a stack e as imagens do PR. Previews sem atividade saem depois de `previewTtlHours` (padrão 168 h), e cada pipeline tem no máximo 10 no ar. Previews não esperam aprovação, não fazem rollback e não recebem os segredos do cofre. PRs de fork nunca ganham preview: com *Pull requests* ligado eles só rodam os testes. Preview de stack num Swarm com vários nodes precisa de imagens que todos os nodes consigam baixar, já que a do PR fica só no host do build. Liste e remova em `GET /api/cicd/previews` e `DELETE /api/cicd/previews/<id>`, na tela do CI/CD ou pelas ferramentas MCP `cicd_previews` e `cicd_preview_remove`.
 
 O deploy confere a saúde depois de subir. No compose, os contêineres precisam ficar de pé (e saudáveis, se houver healthcheck) sem reiniciar. No Swarm, o rolling update precisa convergir. Se não ficar saudável, o Dockpilot volta para a versão anterior e marca a execução como revertida. Com `requireApproval`, os testes e o build rodam e o deploy espera uma aprovação de até 24 horas. Quem disparou não aprova o próprio deploy, a não ser um admin. O resultado vai para o commit (GitHub, GitLab, Gitea), para os canais de notificação e para a auditoria.
 
@@ -188,7 +198,7 @@ Variáveis:
 | `DOCKERPILOT_CI_EXECUTOR=1` | Faz o `dockerpilot-mcp` também executar a fila quando roda sem o painel |
 | `DOCKERPILOT_CI_ALLOW_FILE=1` | Aceita repositórios `file://` (testes e espelhos locais) |
 
-Ferramentas MCP: `cicd_overview`, `cicd_pipelines`, `cicd_runs`, `cicd_run_status`, `cicd_run`, `cicd_cancel`, `cicd_approve`, `cicd_retry`, `cicd_redeploy`, `cicd_validate`, `cicd_suggest_pipeline`, `cicd_pipeline_save`, `git_repos`, `git_repo_add`, `git_refs`, `git_commits`, `git_tree`, `git_file` e `git_compare`. Chaves de convidado e chaves com escopo de stack ou host não usam CI/CD.
+Ferramentas MCP: `cicd_overview`, `cicd_pipelines`, `cicd_runs`, `cicd_run_status`, `cicd_run`, `cicd_cancel`, `cicd_approve`, `cicd_retry`, `cicd_redeploy`, `cicd_validate`, `cicd_suggest_pipeline`, `cicd_pipeline_save`, `cicd_previews`, `cicd_preview_remove`, `git_repos`, `git_repo_add`, `git_refs`, `git_commits`, `git_tree`, `git_file` e `git_compare`. Chaves de convidado e chaves com escopo de stack ou host não usam CI/CD.
 
 ## GitOps, cofre e atendimento
 

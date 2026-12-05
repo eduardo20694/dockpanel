@@ -7,6 +7,7 @@ const shots = process.env.SCREENSHOT_DIR || path.join('test-results', 'screensho
 async function mockApi(page: Page, opts?: { anonymous?: boolean }) {
   let gitEnabled = true
   let ciApproved = false
+  let previewRemoved = false
   const gitStatus = () => ({
     enabled: gitEnabled,
     pollSeconds: 300,
@@ -185,7 +186,8 @@ async function mockApi(page: Page, opts?: { anonymous?: boolean }) {
       ]
       const pipeline = {
         id: 'pipe_1', orgId: 'default', name: 'loja-web', repoId: 'repo_1', enabled: true, hostId: 'prod', branches: ['main', 'release/*'], tags: 'v*',
-        pullRequests: true, pollSeconds: 0, configPath: '.dockpilot.yml', requireApproval: true, autoRollback: true, reportStatus: true, notify: true,
+        pullRequests: true, previews: true, previewBaseUrl: 'https://preview.acme.dev', previewTtlHours: 168,
+        pollSeconds: 0, configPath: '.dockpilot.yml', requireApproval: true, autoRollback: true, reportStatus: true, notify: true,
         secretsFrom: 'ci-loja-web', createdAt: t(9000), updatedAt: t(60), repoName: 'acme/loja', repoUrl: 'https://github.com/acme/loja.git', lastRun: history[0],
       }
       const repo = {
@@ -195,6 +197,20 @@ async function mockApi(page: Page, opts?: { anonymous?: boolean }) {
       }
       if (p === '/api/cicd/overview') {
         return json({ repos: 1, pipelines: 1, running: 0, queued: 0, waitingApproval: 1, runs24h: 9, success24h: 7, failed24h: 1, successRate: 0.875, avgDurationSeconds: 102, deploys24h: 6, recent: history })
+      }
+      if (p === '/api/cicd/previews') {
+        return json([
+          {
+            id: 'prv_58', orgId: 'default', pipelineId: 'pipe_1', pipelineName: 'loja-web', repoId: 'repo_1', pr: 58, title: 'Checkout em 1 clique',
+            author: 'Ana Costa', baseRef: 'main', type: 'compose', target: 'loja-web-pr-58', commit: pipeline.lastRun.commit, runId: 'run_1',
+            status: previewRemoved ? 'removed' : 'active', urls: previewRemoved ? undefined : ['web → https://preview.acme.dev:32790'],
+            createdAt: t(190), updatedAt: t(25), removedAt: previewRemoved ? t(0) : undefined, removedReason: previewRemoved ? 'removido manualmente' : undefined,
+          },
+        ])
+      }
+      if (p === '/api/cicd/previews/prv_58' && route.request().method() === 'DELETE') {
+        previewRemoved = true
+        return json({ id: 'prv_58', status: 'removed' })
       }
       if (p === '/api/cicd/pipelines') return json([pipeline])
       if (p === '/api/cicd/pipelines/pipe_1') return json(pipeline)
@@ -346,6 +362,15 @@ test('telas principais nos dois temas', async ({ page }) => {
   await page.goto('/chaves')
   await page.getByRole('button', { name: 'Gerar chave' }).click()
   await expect(page.getByText('dp_live_secret_once')).toBeVisible()
+
+  await page.goto('/cicd')
+  await expect(page.getByRole('heading', { name: 'Previews de pull request' })).toBeVisible()
+  await expect(page.getByRole('link', { name: /preview\.acme\.dev:32790/ })).toHaveAttribute('href', 'https://preview.acme.dev:32790')
+  page.once('dialog', (d) => d.accept())
+  await page.getByRole('button', { name: 'Remover' }).click()
+  await expect(page.getByText('Nenhum preview no ar')).toBeVisible()
+  await page.getByRole('button', { name: /Mostrar 1 removido/ }).click()
+  await expect(page.getByText(/removido manualmente/)).toBeVisible()
 
   await page.goto('/cicd/runs/run_1')
   await expect(page.getByText('passo testes ok em 48s')).toBeVisible()

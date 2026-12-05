@@ -48,6 +48,7 @@ export interface DeployRecord {
   image?: string
   at: string
   healthy: boolean
+  urls?: string[]
 }
 
 export interface CIRun {
@@ -62,6 +63,8 @@ export interface CIRun {
   commitMessage?: string
   author?: string
   prNumber?: number
+  preview?: boolean
+  baseRef?: string
   trigger: string
   actor?: string
   status: RunStatus
@@ -92,6 +95,9 @@ export interface Pipeline {
   branches: string[] | null
   tags?: string
   pullRequests: boolean
+  previews?: boolean
+  previewBaseUrl?: string
+  previewTtlHours?: number
   pollSeconds: number
   configPath: string
   specYaml?: string
@@ -116,6 +122,9 @@ export interface PipelineInput {
   branches?: string[]
   tags?: string
   pullRequests?: boolean
+  previews?: boolean
+  previewBaseUrl?: string
+  previewTtlHours?: number
   pollSeconds?: number
   configPath?: string
   specYaml?: string
@@ -201,4 +210,29 @@ export interface SpecPreview {
   commit?: string
   yaml: string
   errors: string[] | null
+}
+
+export interface PreviewEnv {
+  id: string
+  orgId: string
+  pipelineId: string
+  pipelineName: string
+  repoId: string
+  pr: number
+  title?: string
+  author?: string
+  baseRef?: string
+  type: 'compose' | 'stack'
+  target: string
+  hostId?: string
+  commit?: string
+  runId?: string
+  urls?: string[]
+  images?: string[]
+  status: 'active' | 'failed' | 'removed'
+  error?: string
+  createdAt: string
+  updatedAt: string
+  removedAt?: string
+  removedReason?: string
 }

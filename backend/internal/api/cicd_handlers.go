@@ -51,6 +51,9 @@ func (s *Server) cicdRoutes() {
 	r.Post("/api/cicd/runs/{id}/retry", s.cicdRetry)
 	r.Post("/api/cicd/runs/{id}/redeploy", s.cicdRedeploy)
 
+	r.Get("/api/cicd/previews", s.cicdPreviews)
+	r.Delete("/api/cicd/previews/{id}", s.cicdRemovePreview)
+
 	r.Post("/api/cicd/webhook/{repo}", s.cicdWebhook)
 }
 
@@ -462,6 +465,34 @@ func (s *Server) cicdCancel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, run)
+}
+
+func (s *Server) cicdPreviews(w http.ResponseWriter, r *http.Request) {
+	if !s.cicdReady(w) {
+		return
+	}
+	list, err := s.CICD.Previews(orgOf(r))
+	if err != nil {
+		cicdErr(w, err)
+		return
+	}
+	writeJSON(w, list)
+}
+
+func (s *Server) cicdRemovePreview(w http.ResponseWriter, r *http.Request) {
+	if !s.cicdReady(w) {
+		return
+	}
+	reason := strings.TrimSpace(r.URL.Query().Get("reason"))
+	if reason == "" {
+		reason = "removido manualmente"
+	}
+	p, err := s.CICD.RemovePreview(r.Context(), orgOf(r), chi.URLParam(r, "id"), actorOf(r), reason)
+	if err != nil {
+		cicdErr(w, err)
+		return
+	}
+	writeJSON(w, p)
 }
 
 func (s *Server) cicdApprove(w http.ResponseWriter, r *http.Request) {

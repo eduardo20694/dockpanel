@@ -654,6 +654,9 @@ func (x *execution) buildEnv() {
 	if run.PRNumber > 0 {
 		x.baseEnv["DOCKPILOT_PR"] = strconv.Itoa(run.PRNumber)
 	}
+	if run.Preview {
+		x.baseEnv["DOCKPILOT_PREVIEW"] = "1"
+	}
 	for k, v := range x.spec.Env {
 		x.baseEnv[k] = x.vars.Expand(v)
 	}
@@ -744,12 +747,17 @@ func (x *execution) runSteps(ctx context.Context) error {
 			x.stepSkip(idx, "redeploy: só os passos de deploy")
 			continue
 		}
+		previewDeploy := false
 		if st.Kind() == "deploy" && run.RefType == "pr" {
-			x.stepSkip(idx, "pull request: sem deploy")
-			x.log.Sys("passo %d/%d %s pulado (pull request não faz deploy)", idx, total, st.Name)
-			continue
+			why := x.previewSkip(run, st)
+			if why != "" {
+				x.stepSkip(idx, why)
+				x.log.Sys("passo %d/%d %s pulado (%s)", idx, total, st.Name, why)
+				continue
+			}
+			previewDeploy = true
 		}
-		if !run.DeployOnly && !MatchRef(st.Only, run.Ref) {
+		if !run.DeployOnly && !previewDeploy && !MatchRef(st.Only, run.Ref) {
 			x.stepSkip(idx, "only: "+strings.Join(st.Only, ", "))
 			x.log.Sys("passo %d/%d %s pulado (only: %s)", idx, total, st.Name, strings.Join(st.Only, ", "))
 			continue
@@ -786,7 +794,34 @@ func (x *execution) runSteps(ctx context.Context) error {
 	return nil
 }
 
+// previewSkip says why a deploy step of a pull request does not run, or ""
+// when it deploys the PR's preview. A preview runs the deploy steps the
+// target branch would run (their only: is matched against it), in an
+// environment of its own.
+func (x *execution) previewSkip(run Run, st Step) string {
+	if !run.Preview {
+		return "pull request não faz deploy"
+	}
+	if strings.ToLower(st.Deploy.Type) == "service" {
+		return "preview: deploy de service atualiza produção; use compose ou stack"
+	}
+	base := run.BaseRef
+	if base == "" {
+		base = x.repo.DefaultBranch
+	}
+	if !MatchRef(st.Only, base) {
+		return "preview: only " + strings.Join(st.Only, ", ") + " não inclui " + base
+	}
+	if n := x.s.st.activePreviews(run.PipelineID, run.PRNumber); n >= maxPreviewsPer {
+		return fmt.Sprintf("preview: limite de %d ambientes ativos nesta pipeline", maxPreviewsPer)
+	}
+	return ""
+}
+
 func (x *execution) needsApproval() bool {
+	if run := x.snapshot(); run.Preview {
+		return false
+	}
 	if x.approved || !x.pipe.RequireApproval {
 		return false
 	}

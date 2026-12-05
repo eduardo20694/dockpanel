@@ -1,6 +1,6 @@
 import type { ContainerSummary, ImageSummary, VolumeSummary, NetworkSummary, NetworkInspect, StatFrame } from '../types'
 import { prefGet } from '../lib/prefs'
-import type { CIOverview, CIRun, GitCommit, GitRepo, LogChunk, Pipeline, PipelineInput, PipelineSuggestion, RemoteRef, RepoInput, SpecPreview, TreeEntry, ValidateResult } from './cicdTypes'
+import type { CIOverview, CIRun, GitCommit, GitRepo, LogChunk, Pipeline, PipelineInput, PipelineSuggestion, PreviewEnv, RemoteRef, RepoInput, SpecPreview, TreeEntry, ValidateResult } from './cicdTypes'
 
 const BASE = '/api'
 
@@ -321,6 +321,8 @@ export const api = {
     approve: (id: string) => request<CIRun>(`/cicd/runs/${id}/approve`, { method: 'POST', body: '{}' }),
     retry: (id: string) => request<CIRun>(`/cicd/runs/${id}/retry`, { method: 'POST', body: '{}' }),
     redeploy: (id: string) => request<CIRun>(`/cicd/runs/${id}/redeploy`, { method: 'POST', body: '{}' }),
+    previews: () => request<PreviewEnv[]>('/cicd/previews'),
+    removePreview: (id: string) => request<PreviewEnv>(`/cicd/previews/${id}`, { method: 'DELETE' }),
   },
 }
 

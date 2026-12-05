@@ -88,6 +88,13 @@ type Pipeline struct {
 	ConfigPath      string `json:"configPath"`
 	SpecYAML        string `json:"specYaml,omitempty"`
 	RequireApproval bool   `json:"requireApproval"`
+	// Previews deploys each pull request from this repository (never from a
+	// fork) to its own compose project or stack, removed when it closes.
+	Previews bool `json:"previews"`
+	// PreviewBaseURL prefixes the published ports in preview links
+	// ("http://10.0.0.5"); empty uses the host's address.
+	PreviewBaseURL  string `json:"previewBaseUrl,omitempty"`
+	PreviewTTLHours int    `json:"previewTtlHours,omitempty"`
 	AutoRollback    bool   `json:"autoRollback"`
 	ReportStatus    bool   `json:"reportStatus"`
 	Notify          bool   `json:"notify"`
@@ -127,6 +134,8 @@ type DeployRecord struct {
 	Env     map[string]string `json:"env,omitempty"`
 	At      time.Time         `json:"at"`
 	Healthy bool              `json:"healthy"`
+	// URLs are the published endpoints of a preview.
+	URLs []string `json:"urls,omitempty"`
 }
 
 // Run is one execution of a pipeline at one commit.
@@ -143,9 +152,13 @@ type Run struct {
 	CommitMessage string `json:"commitMessage,omitempty"`
 	Author        string `json:"author,omitempty"`
 	PRNumber      int    `json:"prNumber,omitempty"`
-	Trigger       string `json:"trigger"`
-	Actor         string `json:"actor,omitempty"`
-	Status        string `json:"status"`
+	// Preview runs deploy a same-repository pull request to its own
+	// environment; BaseRef is the branch the PR targets.
+	Preview bool   `json:"preview,omitempty"`
+	BaseRef string `json:"baseRef,omitempty"`
+	Trigger string `json:"trigger"`
+	Actor   string `json:"actor,omitempty"`
+	Status  string `json:"status"`
 	// DeployOnly runs skip test and build steps: redeploy of an earlier run.
 	DeployOnly   bool           `json:"deployOnly,omitempty"`
 	SourceRunID  string         `json:"sourceRunId,omitempty"`
@@ -205,6 +218,8 @@ type Trigger struct {
 	RefType    string
 	Commit     string
 	PRNumber   int
+	Preview    bool
+	BaseRef    string
 	Message    string
 	Author     string
 	Trigger    string

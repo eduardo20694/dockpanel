@@ -163,15 +163,51 @@ func TestWebhookParsing(t *testing.T) {
 	if ev := ParseWebhook(hp, pr); ev.Kind != "pull_request" || ev.Ref != "pr-7" || ev.PRNumber != 7 || ev.Author != "caio" {
 		t.Fatalf("pr: %+v", ev)
 	}
-	closed := []byte(`{"action":"closed","number":7,"pull_request":{"number":7,"head":{"sha":"b"}}}`)
-	if ev := ParseWebhook(hp, closed); ev.Kind != "ignored" {
+	closed := []byte(`{"action":"closed","number":7,"pull_request":{"number":7,"merged":true,"head":{"sha":"b"}}}`)
+	if ev := ParseWebhook(hp, closed); ev.Kind != "pr_closed" || ev.PRNumber != 7 || ev.Reason != "PR mergeado" {
 		t.Fatalf("pr fechado: %+v", ev)
+	}
+	fork := []byte(`{"action":"opened","pull_request":{"number":8,"head":{"sha":"dddddddddddddddddddddddddddddddddddddddd","repo":{"id":2,"full_name":"eve/api"}},"base":{"ref":"main","repo":{"id":1,"full_name":"acme/api"}}}}`)
+	if ev := ParseWebhook(hp, fork); !ev.Fork || ev.BaseRef != "main" {
+		t.Fatalf("fork: %+v", ev)
+	}
+	same := []byte(`{"action":"opened","pull_request":{"number":9,"head":{"sha":"dddddddddddddddddddddddddddddddddddddddd","repo":{"id":1,"full_name":"acme/api"}},"base":{"ref":"develop","repo":{"id":1,"full_name":"acme/api"}}}}`)
+	if ev := ParseWebhook(hp, same); ev.Fork || ev.BaseRef != "develop" {
+		t.Fatalf("mesmo repo: %+v", ev)
+	}
+	gone := []byte(`{"action":"opened","pull_request":{"number":10,"head":{"sha":"dddddddddddddddddddddddddddddddddddddddd","repo":null},"base":{"ref":"main","repo":{"id":1}}}}`)
+	if ev := ParseWebhook(hp, gone); !ev.Fork {
+		t.Fatalf("fork apagado: %+v", ev)
+	}
+	prev := Pipeline{Enabled: true, Previews: true, Branches: []string{"main"}}
+	if !prev.Wants(HookEvent{RefType: "pr", BaseRef: "main"}) || !prev.WantsPreview(HookEvent{RefType: "pr", BaseRef: "main"}) ||
+		prev.Wants(HookEvent{RefType: "pr", BaseRef: "develop"}) {
+		t.Fatal("preview: PR para outra branch")
+	}
+	// A fork's code never deploys; it only runs when PR builds are on.
+	if prev.Wants(HookEvent{RefType: "pr", BaseRef: "main", Fork: true}) {
+		t.Fatal("preview de fork")
+	}
+	both := Pipeline{Enabled: true, PullRequests: true, Previews: true, Branches: []string{"main"}}
+	if fork := (HookEvent{RefType: "pr", BaseRef: "main", Fork: true}); !both.Wants(fork) || both.WantsPreview(fork) {
+		t.Fatal("fork com PRs ligados: testa sem preview")
+	}
+	if !(Pipeline{Enabled: true, PullRequests: true, Branches: []string{"main"}}).Wants(HookEvent{RefType: "pr", BaseRef: "develop"}) {
+		t.Fatal("PRs ligados testam PR para qualquer branch")
 	}
 	mr := []byte(`{"object_kind":"merge_request","user":{"username":"duda"},"object_attributes":{"iid":3,"action":"update","title":"mr","last_commit":{"id":"cccccccccccccccccccccccccccccccccccccccc"}}}`)
 	hm := http.Header{}
 	hm.Set("X-Gitlab-Event", "Merge Request Hook")
 	if ev := ParseWebhook(hm, mr); ev.Ref != "pr-3" || ev.Author != "duda" {
 		t.Fatalf("mr: %+v", ev)
+	}
+	mrFork := []byte(`{"object_kind":"merge_request","object_attributes":{"iid":4,"action":"open","target_branch":"main","source_project_id":9,"target_project_id":5,"last_commit":{"id":"cccccccccccccccccccccccccccccccccccccccc"}}}`)
+	if ev := ParseWebhook(hm, mrFork); !ev.Fork || ev.BaseRef != "main" {
+		t.Fatalf("mr fork: %+v", ev)
+	}
+	mrMerged := []byte(`{"object_kind":"merge_request","object_attributes":{"iid":4,"action":"merge"}}`)
+	if ev := ParseWebhook(hm, mrMerged); ev.Kind != "pr_closed" || ev.Reason != "MR mergeado" {
+		t.Fatalf("mr mergeado: %+v", ev)
 	}
 
 	gitea := http.Header{}

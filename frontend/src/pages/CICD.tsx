@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { api } from '../api/client'
-import type { CIOverview, Pipeline } from '../api/cicdTypes'
+import type { CIOverview, Pipeline, PreviewEnv } from '../api/cicdTypes'
 import { PageShell, PageInner, PageHeader, Card, Btn, Section, Modal, Field, MetricCard, EmptyState } from '../components/ui'
 import { RunsTable, StatusGlyph } from '../components/cicd'
+import PreviewList from '../components/PreviewList'
 import { useLiveStream } from '../lib/useLiveStream'
 import { ago, duration, refLabel, runStatusLabel } from '../lib/cicd'
 
@@ -18,6 +19,7 @@ export default function CICD() {
   const [error, setError] = useState('')
   const [loaded, setLoaded] = useState(false)
   const [runFor, setRunFor] = useState<Pipeline | null>(null)
+  const [previews, setPreviews] = useState<PreviewEnv[]>([])
 
   const loadPipes = useCallback(() => {
     api.cicd
@@ -28,6 +30,10 @@ export default function CICD() {
       })
       .catch((e: Error) => setError(e.message))
       .finally(() => setLoaded(true))
+    api.cicd
+      .previews()
+      .then((p) => setPreviews(p || []))
+      .catch(() => {})
   }, [])
   useEffect(loadPipes, [loadPipes])
 
@@ -111,6 +117,15 @@ export default function CICD() {
           )}
         </Section>
 
+        {(previews.length > 0 || pipes.some((p) => p.previews)) && (
+          <Section
+            title="Previews de pull request"
+            action={<span className="text-xs text-text-faint">{previews.filter((p) => p.status !== 'removed').length} no ar · somem quando o PR fecha</span>}
+          >
+            <PreviewList previews={previews} onChange={loadPipes} />
+          </Section>
+        )}
+
         <Section title="Execuções recentes">
           <Card className="overflow-hidden">
             <RunsTable runs={ov.recent || []} />
@@ -139,6 +154,7 @@ function PipelineCard({ p, onRun }: { p: Pipeline; onRun: () => void }) {
         {(p.branches || []).slice(0, 3).map((b) => <span key={b} className="ref-chip">{b}</span>)}
         {p.tags && <span className="ref-chip">tags {p.tags}</span>}
         {p.pullRequests && <span className="ref-chip">PRs</span>}
+        {p.previews && <span className="ref-chip">previews</span>}
         {p.hostId && <span className="ref-chip ref-chip-host">→ {p.hostId}</span>}
         {p.requireApproval && <span className="ref-chip">aprovação</span>}
       </div>

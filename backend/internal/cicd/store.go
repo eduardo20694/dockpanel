@@ -30,6 +30,7 @@ type config struct {
 	Repos     []Repo         `json:"repos"`
 	Pipelines []Pipeline     `json:"pipelines"`
 	Seq       map[string]int `json:"seq"`
+	Previews  []Preview      `json:"previews,omitempty"`
 }
 
 type store struct {
@@ -544,6 +545,9 @@ type PipelineInput struct {
 	ConfigPath      *string   `json:"configPath"`
 	SpecYAML        *string   `json:"specYaml"`
 	RequireApproval *bool     `json:"requireApproval"`
+	Previews        *bool     `json:"previews"`
+	PreviewBaseURL  *string   `json:"previewBaseUrl"`
+	PreviewTTLHours *int      `json:"previewTtlHours"`
 	AutoRollback    *bool     `json:"autoRollback"`
 	ReportStatus    *bool     `json:"reportStatus"`
 	Notify          *bool     `json:"notify"`
@@ -610,6 +614,26 @@ func applyPipelineInput(p *Pipeline, in PipelineInput) error {
 	}
 	if in.RequireApproval != nil {
 		p.RequireApproval = *in.RequireApproval
+	}
+	if in.Previews != nil {
+		p.Previews = *in.Previews
+	}
+	if in.PreviewBaseURL != nil {
+		u := strings.TrimRight(strings.TrimSpace(*in.PreviewBaseURL), "/")
+		if u != "" {
+			pu, err := url.Parse(u)
+			if err != nil || (pu.Scheme != "http" && pu.Scheme != "https") || pu.Host == "" || pu.Path != "" || pu.Port() != "" {
+				return errors.New("previewBaseUrl: use só esquema e host, ex.: http://10.0.0.5")
+			}
+		}
+		p.PreviewBaseURL = u
+	}
+	if in.PreviewTTLHours != nil {
+		h := *in.PreviewTTLHours
+		if h < 0 || h > 24*90 {
+			return errors.New("previewTtlHours entre 1 e 2160 (0 = padrão de 7 dias)")
+		}
+		p.PreviewTTLHours = h
 	}
 	if in.AutoRollback != nil {
 		p.AutoRollback = *in.AutoRollback

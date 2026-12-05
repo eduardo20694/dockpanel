@@ -396,6 +396,15 @@
     background: var(--c-overlay);
     border: 1px solid var(--c-border);
   }
+  .preview-row { @apply flex flex-col sm:flex-row sm:items-start gap-3 px-5 py-4; }
+  .preview-link {
+    @apply inline-flex items-center gap-1.5 text-[12px] px-2.5 py-1 rounded-lg max-w-full truncate;
+    color: var(--c-brand-text);
+    background: var(--c-accent-muted);
+    border: 1px solid var(--c-accent-border);
+    transition: border-color .15s, transform .15s;
+  }
+  .preview-link:hover { border-color: var(--c-brand-text); transform: translateY(-1px); }
   .ref-chip-host { color: var(--c-brand-text); border-color: var(--c-accent-border); background: var(--c-accent-muted); }
   .sha-chip {
     @apply inline-flex font-mono text-[11px] font-medium px-2 py-0.5 rounded-md text-text-muted;

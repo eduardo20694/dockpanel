@@ -92,12 +92,22 @@ func (x *execution) deployCompose(ctx context.Context, st *Step, d DeployStep, t
 	if project == "" {
 		project = slug(run.PipelineName)
 	}
+	if run.Preview {
+		project = previewName(project, run.PRNumber)
+	}
 	if !projectNameRE.MatchString(project) {
 		return "", fmt.Errorf("projeto compose inválido: %s", project)
 	}
 	file, err := x.composeFile(d)
 	if err != nil {
 		return "", err
+	}
+	if run.Preview {
+		x.log.Sys("preview do PR #%d: projeto %s, separado de produção", run.PRNumber, project)
+		if file, err = x.writePreviewCompose(file, false); err != nil {
+			x.recordPreview("compose", project, "", "", nil, err)
+			return "", err
+		}
 	}
 	// The files live on in DATA_DIR so bind mounts and env files keep
 	// working; the previous release is kept for rollback.
@@ -131,6 +141,14 @@ func (x *execution) deployCompose(ctx context.Context, st *Step, d DeployStep, t
 	}
 	if upErr == nil {
 		x.record("compose", project, x.baseEnv["DOCKPILOT_IMAGE"], true)
+		if run.Preview {
+			urls := x.composeURLs(ctx, project)
+			x.recordPreview("compose", project, cur, file, urls, nil)
+			for _, u := range urls {
+				x.log.Sys("preview: %s", u)
+			}
+			return fmt.Sprintf("preview %s no ar em %s", project, x.hostLabel), nil
+		}
 		return fmt.Sprintf("compose %s no ar em %s", project, x.hostLabel), nil
 	}
 	if ctx.Err() != nil && !errors.Is(ctx.Err(), context.DeadlineExceeded) {
@@ -141,6 +159,10 @@ func (x *execution) deployCompose(ctx context.Context, st *Step, d DeployStep, t
 		_, _ = x.log.Write([]byte(out))
 	}
 	x.record("compose", project, x.baseEnv["DOCKPILOT_IMAGE"], false)
+	if run.Preview {
+		x.recordPreview("compose", project, cur, file, nil, upErr)
+		return "", fmt.Errorf("preview não ficou saudável: %w", upErr)
+	}
 	if !x.pipe.AutoRollback || !hadPrev {
 		return "", fmt.Errorf("deploy não ficou saudável: %w", upErr)
 	}
@@ -335,12 +357,23 @@ func (x *execution) deployStack(ctx context.Context, st *Step, d DeployStep, tim
 		return "", err
 	}
 	stack := strings.TrimSpace(x.vars.Expand(d.Stack))
+	run := x.snapshot()
+	if run.Preview {
+		stack = previewName(stack, run.PRNumber)
+	}
 	if !projectNameRE.MatchString(strings.ToLower(stack)) {
 		return "", fmt.Errorf("stack inválida: %s", stack)
 	}
 	file, err := x.composeFile(d)
 	if err != nil {
 		return "", err
+	}
+	if run.Preview {
+		x.log.Sys("preview do PR #%d: stack %s, separada de produção", run.PRNumber, stack)
+		if file, err = x.writePreviewCompose(file, true); err != nil {
+			x.recordPreview("stack", stack, "", "", nil, err)
+			return "", err
+		}
 	}
 	before, _ := x.stackServices(ctx, stack)
 	existed := map[string]bool{}
@@ -358,9 +391,21 @@ func (x *execution) deployStack(ctx context.Context, st *Step, d DeployStep, tim
 	herr := x.swarmHealth(ctx, func(c context.Context) ([]swarm.Service, error) { return x.stackServices(c, stack) }, timeout)
 	if herr == nil {
 		x.record("stack", stack, x.baseEnv["DOCKPILOT_IMAGE"], true)
+		if run.Preview {
+			urls := x.stackURLs(ctx, stack)
+			x.recordPreview("stack", stack, "", "", urls, nil)
+			for _, u := range urls {
+				x.log.Sys("preview: %s", u)
+			}
+			return fmt.Sprintf("preview %s convergiu em %s", stack, x.hostLabel), nil
+		}
 		return fmt.Sprintf("stack %s convergiu em %s", stack, x.hostLabel), nil
 	}
 	x.record("stack", stack, x.baseEnv["DOCKPILOT_IMAGE"], false)
+	if run.Preview {
+		x.recordPreview("stack", stack, "", "", nil, herr)
+		return "", fmt.Errorf("preview não convergiu: %w", herr)
+	}
 	if !x.pipe.AutoRollback {
 		return "", fmt.Errorf("stack não convergiu: %w", herr)
 	}

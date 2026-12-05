@@ -192,6 +192,47 @@ func registerCICDTools(s *server.MCPServer, ci *cicd.Service) {
 			})
 	}
 
+	s.AddTool(mcp.NewTool("cicd_previews",
+		mcp.WithDescription("Lista os ambientes de preview de pull request: PR, pipeline, links, commit, status (active, failed, removed) e por que foi removido. Os ativos vêm primeiro."),
+		mcp.WithString("status", mcp.Description("active, failed, removed ou vazio para todos")),
+	), func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		org, _, _ := mcpCaller(ctx)
+		list, err := ci.Previews(org)
+		if err != nil {
+			return fail(err)
+		}
+		if st := req.GetString("status", ""); st != "" {
+			out := list[:0]
+			for _, p := range list {
+				if p.Status == st {
+					out = append(out, p)
+				}
+			}
+			list = out
+		}
+		return text(list), nil
+	})
+
+	s.AddTool(mcp.NewTool("cicd_preview_remove",
+		mcp.WithDescription("Derruba o ambiente de preview de um pull request: containers, volumes, a stack e as imagens construídas para ele. Acontece sozinho quando o PR fecha ou passa do prazo."),
+		mcp.WithString("preview_id", mcp.Required(), mcp.Description("id (prv_…) de cicd_previews")),
+		mcp.WithString("reason"),
+	), func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		if err := ensureWritable(); err != nil {
+			return fail(err)
+		}
+		org, actor, _ := mcpCaller(ctx)
+		reason := strings.TrimSpace(req.GetString("reason", ""))
+		if reason == "" {
+			reason = "removido via MCP"
+		}
+		p, err := ci.RemovePreview(ctx, org, req.GetString("preview_id", ""), actor, reason)
+		if err != nil {
+			return fail(err)
+		}
+		return text(p), nil
+	})
+
 	s.AddTool(mcp.NewTool("cicd_validate",
 		mcp.WithDescription("Valida um .dockpilot.yml sem salvar nada e devolve os erros por passo. Sem yaml, devolve um exemplo comentado."),
 		mcp.WithString("yaml"),
@@ -234,6 +275,9 @@ func registerCICDTools(s *server.MCPServer, ci *cicd.Service) {
 		mcp.WithString("auto_rollback", mcp.Description("true ou false")),
 		mcp.WithString("pull_requests", mcp.Description("true ou false")),
 		mcp.WithNumber("poll_seconds", mcp.Description("0 desliga; mínimo 30")),
+		mcp.WithString("previews", mcp.Description("true ou false: cada pull request ganha um ambiente próprio (compose ou stack), removido quando o PR fecha")),
+		mcp.WithString("preview_base_url", mcp.Description("início dos links dos previews, ex. http://preview.exemplo.com; vazio usa o host")),
+		mcp.WithNumber("preview_ttl_hours", mcp.Description("remove previews sem atividade depois de tantas horas (padrão 168)")),
 	), func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		if err := ensureWritable(); err != nil {
 			return fail(err)
@@ -269,6 +313,11 @@ func registerCICDTools(s *server.MCPServer, ci *cicd.Service) {
 		if _, ok := req.GetArguments()["poll_seconds"]; ok {
 			n := int(req.GetFloat("poll_seconds", 0))
 			in.PollSeconds = &n
+		}
+		in.Previews, in.PreviewBaseURL = boolean("previews"), str("preview_base_url")
+		if _, ok := req.GetArguments()["preview_ttl_hours"]; ok {
+			n := int(req.GetFloat("preview_ttl_hours", 0))
+			in.PreviewTTLHours = &n
 		}
 		if ref := req.GetString("pipeline", ""); ref != "" {
 			p, err := pipelineOf(org, ref)
