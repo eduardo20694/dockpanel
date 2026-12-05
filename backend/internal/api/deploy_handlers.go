@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 
 	"dockerpilot/internal/deploy"
-	"dockerpilot/internal/dockerclient"
 )
 
 func (s *Server) deployPresets(w http.ResponseWriter, r *http.Request) {
@@ -32,15 +31,14 @@ func (s *Server) deployCompose(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "corpo inválido", http.StatusBadRequest)
 		return
 	}
-	if req.DockerHost == "" {
-		hostID := dockerclient.HostIDFromRequest(hostHeader(r), r.URL.Query().Get("host"))
-		for _, h := range s.Hosts.List() {
-			if h.ID == hostID || (hostID == "" && h.ID == s.Hosts.DefaultID()) {
-				req.DockerHost = h.DockerHost
-				break
-			}
-		}
+	dockerHost, err := s.selectedDockerHost(r)
+	if err != nil {
+		writeErr(w, err)
+		return
 	}
+	req.DockerHost = dockerHost
+	// projectPath names a folder on that host.
+	req.RemoteProject = deploy.IsSSHHost(dockerHost)
 
 	// up implícito: build + detach quando action=up e flags omitidas
 	if req.Action == "" || req.Action == "up" {
@@ -83,14 +81,12 @@ func (s *Server) deployComposeStatus(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	hostID := dockerclient.HostIDFromRequest(hostHeader(r), r.URL.Query().Get("host"))
-	req := deploy.ComposeRequest{ProjectPath: path, Action: "ps"}
-	for _, h := range s.Hosts.List() {
-		if h.ID == hostID || (hostID == "" && h.ID == s.Hosts.DefaultID()) {
-			req.DockerHost = h.DockerHost
-			break
-		}
+	dockerHost, err := s.selectedDockerHost(r)
+	if err != nil {
+		writeErr(w, err)
+		return
 	}
+	req := deploy.ComposeRequest{ProjectPath: path, Action: "ps", DockerHost: dockerHost, RemoteProject: deploy.IsSSHHost(dockerHost)}
 	services, res, err := deploy.ListServices(r.Context(), req)
 	if err != nil {
 		writeErr(w, err)

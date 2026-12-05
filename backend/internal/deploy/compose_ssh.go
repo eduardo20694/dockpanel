@@ -3,11 +3,13 @@ package deploy
 import (
 	"bytes"
 	"context"
-	"dockerpilot/internal/envx"
 	"fmt"
+	"net/url"
 	"os/exec"
 	"strings"
 	"time"
+
+	"dockerpilot/internal/envx"
 )
 
 // IsSSHHost indica conexão remota via ssh://user@host.
@@ -43,8 +45,26 @@ func isWindowsAbsPath(p string) bool {
 	return p[1] == ':' && ((p[0] >= 'A' && p[0] <= 'Z') || (p[0] >= 'a' && p[0] <= 'z'))
 }
 
-func sshTarget(dockerHost string) string {
-	return strings.TrimPrefix(dockerHost, "ssh://")
+// sshArgs turns ssh://[user@]host[:port] into ssh arguments. "--" ends the
+// options, so a host can never be read as an ssh flag such as -oProxyCommand.
+func sshArgs(dockerHost string) ([]string, error) {
+	u, err := url.Parse(dockerHost)
+	if err != nil || u.Scheme != "ssh" || u.Hostname() == "" {
+		return nil, fmt.Errorf("endereço ssh inválido: %q", dockerHost)
+	}
+	host := u.Hostname()
+	if strings.HasPrefix(host, "-") || (u.User != nil && strings.HasPrefix(u.User.Username(), "-")) {
+		return nil, fmt.Errorf("endereço ssh inválido: %q", dockerHost)
+	}
+	target := host
+	if u.User != nil && u.User.Username() != "" {
+		target = u.User.Username() + "@" + host
+	}
+	var args []string
+	if p := u.Port(); p != "" {
+		args = append(args, "-p", p)
+	}
+	return append(args, "--", target), nil
 }
 
 func buildComposeCommand(action string, req ComposeRequest) (string, error) {
@@ -107,7 +127,11 @@ func runComposeSSH(ctx context.Context, dockerHost, remoteDir string, req Compos
 	defer cancel()
 
 	start := time.Now()
-	cmd := exec.CommandContext(ctx, "ssh", sshTarget(dockerHost), remoteScript)
+	args, err := sshArgs(dockerHost)
+	if err != nil {
+		return nil, err
+	}
+	cmd := exec.CommandContext(ctx, "ssh", append(args, remoteScript)...)
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &out

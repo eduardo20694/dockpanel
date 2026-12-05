@@ -118,7 +118,8 @@ func (s *Server) safePruneReport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	report := SafePruneReport{}
+	// Empty lists, not null: the panel iterates them.
+	report := SafePruneReport{DanglingImages: []PruneItem{}, UnusedVolumes: []PruneItem{}, StoppedOldContainers: []PruneItem{}}
 
 	imgs, err := dc.CLI.ImageList(ctx, imageListOptionsDangling())
 	if err == nil {

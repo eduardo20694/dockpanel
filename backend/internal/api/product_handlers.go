@@ -324,6 +324,11 @@ func (s *Server) applyStack(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"error":"compose obrigatório"}`, http.StatusBadRequest)
 		return
 	}
+	dockerHost, err := s.selectedDockerHost(r)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
 	actor := ""
 	if u := userFromContext(r); u != nil {
 		actor = u.Email
@@ -347,7 +352,7 @@ func (s *Server) applyStack(w http.ResponseWriter, r *http.Request) {
 	resp := map[string]any{"revision": rev, "composeFile": written, "applied": false}
 	if body.Action == "up" {
 		res, err := deploy.RunCompose(r.Context(), deploy.ComposeRequest{
-			ProjectPath: body.ProjectPath, Action: "up", Build: true, Detach: true,
+			ProjectPath: body.ProjectPath, Action: "up", Build: true, Detach: true, DockerHost: dockerHost,
 		})
 		resp["result"] = res
 		if err != nil {
@@ -377,6 +382,11 @@ func (s *Server) rollbackStack(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	dockerHost, err := s.selectedDockerHost(r)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
 	path := body.ProjectPath
 	if path == "" {
 		path = rev.Path
@@ -399,7 +409,7 @@ func (s *Server) rollbackStack(w http.ResponseWriter, r *http.Request) {
 	})
 	resp := map[string]any{"revision": rev, "composeFile": written, "applied": false}
 	if body.Apply {
-		res, err := deploy.RunCompose(r.Context(), deploy.ComposeRequest{ProjectPath: path, Action: "up", Detach: true})
+		res, err := deploy.RunCompose(r.Context(), deploy.ComposeRequest{ProjectPath: path, Action: "up", Detach: true, DockerHost: dockerHost})
 		resp["result"] = res
 		if err != nil {
 			w.Header().Set("Content-Type", "application/json")

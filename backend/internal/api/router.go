@@ -22,6 +22,7 @@ import (
 	"dockerpilot/internal/store"
 	"dockerpilot/internal/updates"
 
+	"github.com/docker/docker/errdefs"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/go-chi/cors"
@@ -93,9 +94,7 @@ func (s *Server) routes() {
 	r.Use(middleware.RealIP)
 	r.Use(middleware.Logger)
 	r.Use(cors.Handler(cors.Options{
-		AllowedOrigins: []string{
-			"http://localhost:5173", "http://127.0.0.1:5173", "http://localhost:9090",
-		},
+		AllowedOrigins:   allowedOrigins(),
 		AllowedMethods:   []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
 		AllowedHeaders:   []string{"Content-Type", "Authorization", "X-Dockerpilot-Host", "X-Dockpanel-Host", "X-Request-Id"},
 		ExposedHeaders:   []string{"X-Request-Id"},
@@ -104,6 +103,7 @@ func (s *Server) routes() {
 	r.Use(s.authMiddleware)
 	r.Use(s.readonlyMiddleware)
 	r.Use(s.rbacMiddleware)
+	r.Use(s.scopeMiddleware)
 	r.Use(s.auditMiddleware)
 
 	r.Get("/metrics", s.prometheusMetrics)
@@ -328,15 +328,36 @@ func writeJSON(w http.ResponseWriter, v interface{}) {
 func writeErr(w http.ResponseWriter, err error) {
 	w.Header().Set("Content-Type", "application/json")
 	msg := err.Error()
-	status := http.StatusBadGateway
-	switch {
-	case strings.Contains(msg, "não permitido"), strings.Contains(msg, "permissão"):
-		status = http.StatusForbidden
-	case strings.Contains(msg, "nenhum host"), strings.Contains(msg, "indisponível"):
-		status = http.StatusServiceUnavailable
-	case strings.Contains(msg, "não encontrad"):
-		status = http.StatusNotFound
-	}
-	w.WriteHeader(status)
+	w.WriteHeader(errStatus(err))
 	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg})
+}
+
+// errStatus maps Docker Engine errors and Dockpilot's own messages to an HTTP
+// status, so a missing container is a 404 and an image in use is a 409 instead
+// of a generic 502.
+func errStatus(err error) int {
+	switch {
+	case errdefs.IsNotFound(err):
+		return http.StatusNotFound
+	case errdefs.IsConflict(err):
+		return http.StatusConflict
+	case errdefs.IsInvalidParameter(err):
+		return http.StatusBadRequest
+	case errdefs.IsForbidden(err), errdefs.IsUnauthorized(err):
+		return http.StatusForbidden
+	case errdefs.IsUnavailable(err):
+		return http.StatusServiceUnavailable
+	}
+	msg := err.Error()
+	switch {
+	case strings.Contains(msg, "não permitido"), strings.Contains(msg, "permissão"), strings.Contains(msg, "fora do escopo"):
+		return http.StatusForbidden
+	case strings.Contains(msg, "nenhum host"), strings.Contains(msg, "indisponível"):
+		return http.StatusServiceUnavailable
+	case strings.Contains(msg, "não encontrad"), strings.Contains(msg, "No such "), strings.Contains(msg, "not found"):
+		return http.StatusNotFound
+	case strings.Contains(msg, "inválid"), strings.Contains(msg, "obrigatório"):
+		return http.StatusBadRequest
+	}
+	return http.StatusBadGateway
 }

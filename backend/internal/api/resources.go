@@ -1,7 +1,6 @@
 package api
 
 import (
-	"dockerpilot/internal/envx"
 	"net/http"
 	"net/url"
 
@@ -105,13 +104,16 @@ func (s *Server) listVolumes(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, list.Volumes)
 }
 
+// backupVolume writes the volume of the selected host to the backup directory.
+// The destination is fixed on the server: a client-chosen path would let any
+// operator write files anywhere the Docker daemon can reach.
 func (s *Server) backupVolume(w http.ResponseWriter, r *http.Request) {
-	name := chi.URLParam(r, "name")
-	dest := r.URL.Query().Get("dest")
-	if dest == "" {
-		dest = envx.Get("BACKUP_DIR")
+	dc, err := s.dockerClient(r)
+	if err != nil {
+		writeErr(w, err)
+		return
 	}
-	res, err := backup.BackupVolume(r.Context(), name, dest, "")
+	res, err := backup.BackupVolume(r.Context(), dc.CLI, chi.URLParam(r, "name"))
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -124,21 +126,19 @@ func (s *Server) removeVolume(w http.ResponseWriter, r *http.Request) {
 	force := r.URL.Query().Get("force") == "true"
 	backupFirst := r.URL.Query().Get("backup") == "true"
 
+	dc, err := s.dockerClient(r)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
 	var backupResult any
 	if backupFirst {
-		dest := envx.Get("BACKUP_DIR")
-		res, err := backup.BackupVolume(r.Context(), name, dest, "")
+		res, err := backup.BackupVolume(r.Context(), dc.CLI, name)
 		if err != nil {
 			writeErr(w, err)
 			return
 		}
 		backupResult = res
-	}
-
-	dc, err := s.dockerClient(r)
-	if err != nil {
-		writeErr(w, err)
-		return
 	}
 	if err := dc.CLI.VolumeRemove(r.Context(), name, force); err != nil {
 		writeErr(w, err)

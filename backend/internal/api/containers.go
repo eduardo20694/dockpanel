@@ -4,10 +4,13 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"strconv"
+	"strings"
 	"sync"
 
 	"github.com/docker/docker/api/types"
 	"github.com/docker/docker/api/types/container"
+	"github.com/docker/docker/pkg/stdcopy"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -35,8 +38,12 @@ func (s *Server) listContainers(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	u := userFromContext(r)
 	out := make([]ContainerSummary, 0, len(list))
 	for _, c := range list {
+		if !inStackScope(u, c.Labels) {
+			continue
+		}
 		name := ""
 		if len(c.Names) > 0 {
 			name = c.Names[0][1:]
@@ -130,8 +137,18 @@ func (s *Server) logsContainer(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	follow := r.URL.Query().Get("follow") == "true"
 
-	reader, err := dc.CLI.ContainerLogs(r.Context(), id, container.LogsOptions{
-		ShowStdout: true, ShowStderr: true, Follow: follow, Tail: "300", Timestamps: true,
+	// A container without a TTY sends stdout/stderr multiplexed, each frame
+	// behind an 8-byte header. Those bytes must be stripped, or they show up as
+	// stray characters at the start of every log line.
+	info, err := dc.CLI.ContainerInspect(r.Context(), id)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	tty := info.Config != nil && info.Config.Tty
+
+	reader, err := dc.CLI.ContainerLogs(r.Context(), info.ID, container.LogsOptions{
+		ShowStdout: true, ShowStderr: true, Follow: follow, Tail: logTail(r.URL.Query().Get("tail")), Timestamps: true,
 	})
 	if err != nil {
 		writeErr(w, err)
@@ -140,22 +157,40 @@ func (s *Server) logsContainer(w http.ResponseWriter, r *http.Request) {
 	defer reader.Close()
 
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(http.StatusOK)
+	out := io.Writer(w)
 	if f, ok := w.(http.Flusher); ok {
-		buf := make([]byte, 4096)
-		for {
-			n, err := reader.Read(buf)
-			if n > 0 {
-				w.Write(buf[:n])
-				f.Flush()
-			}
-			if err != nil {
-				return
-			}
-		}
-	} else {
-		io.Copy(w, reader)
+		out = flushWriter{w: w, f: f}
 	}
+	if tty {
+		_, _ = io.Copy(out, reader)
+		return
+	}
+	_, _ = stdcopy.StdCopy(out, out, reader)
+}
+
+// logTail validates ?tail=: a positive line count up to 5000, default 300.
+func logTail(raw string) string {
+	n, err := strconv.Atoi(strings.TrimSpace(raw))
+	if err != nil || n <= 0 {
+		return "300"
+	}
+	if n > 5000 {
+		n = 5000
+	}
+	return strconv.Itoa(n)
+}
+
+type flushWriter struct {
+	w io.Writer
+	f http.Flusher
+}
+
+func (fw flushWriter) Write(p []byte) (int, error) {
+	n, err := fw.w.Write(p)
+	fw.f.Flush()
+	return n, err
 }
 
 func (s *Server) execCreate(w http.ResponseWriter, r *http.Request) {

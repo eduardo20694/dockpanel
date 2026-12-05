@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -80,6 +81,14 @@ func (s *Server) authLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		http.Error(w, "corpo inválido", http.StatusBadRequest)
+		return
+	}
+	// The per-IP limit trusts X-Forwarded-For, which a client can forge. The
+	// per-account limit cannot be dodged that way.
+	if n := rateLimitLocal("login-account:" + strings.ToLower(strings.TrimSpace(body.Email))); n > 10 {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusTooManyRequests)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "muitas tentativas para esta conta — aguarde 1 minuto"})
 		return
 	}
 	if s.MFA != nil && s.MFA.HasTOTP(body.Email) && !s.MFA.CheckTOTP(body.Email, body.TOTP, time.Now()) {

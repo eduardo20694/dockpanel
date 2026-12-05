@@ -19,14 +19,42 @@ func (s *Server) dockerClient(r *http.Request) (*dockerclient.Client, error) {
 		return nil, fmt.Errorf("nenhum host Docker configurado")
 	}
 	allowed := map[string]bool{}
+	u := userFromContext(r)
 	for _, h := range s.Hosts.List() {
+		// A key scoped to some hosts reaches only those.
+		if u != nil && len(u.Hosts) > 0 && !containsStr(u.Hosts, h.ID) {
+			continue
+		}
 		allowed[h.ID] = true
 	}
 	if len(allowed) == 0 {
+		if u != nil && len(u.Hosts) > 0 {
+			return nil, fmt.Errorf("host fora do escopo desta chave")
+		}
 		return nil, fmt.Errorf("nenhum host Docker configurado (DOCKERPILOT_HOSTS ou DOCKPANEL_HOSTS)")
 	}
 	cli, _, err := s.Hosts.GetIfAllowed(id, allowed)
 	return cli, err
+}
+
+// selectedDockerHost returns the DOCKER_HOST of the host this request targets
+// ("" for the local socket). It goes through dockerClient first, so a key
+// scoped to other hosts is refused. The address always comes from the server
+// configuration, never from the request body.
+func (s *Server) selectedDockerHost(r *http.Request) (string, error) {
+	if s.Hosts == nil {
+		return "", nil // no pool: the local socket
+	}
+	if _, err := s.dockerClient(r); err != nil {
+		return "", err
+	}
+	id := s.resolveHostID(r)
+	for _, h := range s.Hosts.List() {
+		if h.ID == id {
+			return h.DockerHost, nil
+		}
+	}
+	return "", nil
 }
 
 func (s *Server) listHosts(w http.ResponseWriter, r *http.Request) {

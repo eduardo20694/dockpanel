@@ -6,9 +6,11 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"dockerpilot/internal/auth"
 	"dockerpilot/internal/composeedit"
+	"dockerpilot/internal/deploy"
 	"dockerpilot/internal/files"
 
 	"dockerpilot/internal/metricsx"
@@ -16,15 +18,44 @@ import (
 	"dockerpilot/internal/observability"
 	"dockerpilot/internal/scan"
 	"github.com/docker/docker/api/types"
+	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/client"
 )
 
+// prometheusMetrics reports real counts: containers on every reachable host,
+// alerts from the last 24 hours and recorded deploy revisions.
 func (s *Server) prometheusMetrics(w http.ResponseWriter, r *http.Request) {
-	hosts, containers := 0, 0
+	snap := metricsx.Snapshot{}
 	if s.Hosts != nil {
-		hosts = len(s.Hosts.List())
+		hosts := s.Hosts.List()
+		snap.Hosts = len(hosts)
+		for _, h := range hosts {
+			dc, err := s.Hosts.Get(h.ID)
+			if err != nil || dc == nil {
+				continue
+			}
+			ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+			list, err := dc.CLI.ContainerList(ctx, container.ListOptions{All: true})
+			cancel()
+			if err == nil {
+				snap.Containers += len(list)
+			}
+		}
 	}
-	metricsx.Handler(metricsx.Snapshot{Hosts: hosts, Containers: containers, Alerts: 0, Deploys: 0}).ServeHTTP(w, r)
+	if s.Store != nil {
+		if alerts, err := s.Store.RecentAlerts(10000); err == nil {
+			since := time.Now().Add(-24 * time.Hour).UnixMilli()
+			for _, a := range alerts {
+				if a.Timestamp >= since {
+					snap.Alerts++
+				}
+			}
+		}
+	}
+	if revs, err := deploy.ListRevisions(s.dataDir(), ""); err == nil {
+		snap.Deploys = len(revs)
+	}
+	metricsx.Handler(snap).ServeHTTP(w, r)
 }
 
 func (s *Server) observabilityStatus(w http.ResponseWriter, r *http.Request) {

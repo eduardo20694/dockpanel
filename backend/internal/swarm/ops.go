@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -325,9 +326,19 @@ type composeDeploy struct {
 
 // DeployStack sobe um compose no Swarm. Usa `docker stack deploy` quando o
 // CLI existe; senão cria os serviços pela API com o rótulo de stack.
+// stackNameRE is what docker stack accepts as a namespace. Checking it here
+// also keeps a name from being read as a CLI flag ("--help").
+var stackNameRE = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,62}$`)
+
+// ValidStackName reports whether name can be used as a Swarm stack name.
+func ValidStackName(name string) bool { return stackNameRE.MatchString(name) }
+
 func DeployStack(ctx context.Context, cli *client.Client, dockerHost, name string, compose []byte) (string, error) {
 	if strings.TrimSpace(name) == "" {
 		return "", fmt.Errorf("nome da stack obrigatório")
+	}
+	if !ValidStackName(name) {
+		return "", fmt.Errorf("nome de stack inválido: use letras, números, - e _")
 	}
 	if _, err := exec.LookPath("docker"); err == nil {
 		dir, err := os.MkdirTemp("", "dockpilot-stack-*")
@@ -424,6 +435,9 @@ func splitPort(raw string) (uint32, uint32, bool) {
 }
 
 func RemoveStack(ctx context.Context, cli *client.Client, dockerHost, name string) error {
+	if !ValidStackName(name) {
+		return fmt.Errorf("nome de stack inválido: use letras, números, - e _")
+	}
 	if _, err := exec.LookPath("docker"); err == nil {
 		cmd := exec.CommandContext(ctx, "docker", "stack", "rm", name)
 		if dockerHost != "" {

@@ -112,9 +112,11 @@ func registerBackupVolume(s *server.MCPServer, pool *dockerclient.Pool) {
 		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
-		hostID := hostIDFrom(req, pool)
-		dockerHost := dockerHostFor(pool, hostID)
-		res, err := backup.BackupVolume(ctx, name, "", dockerHost)
+		dc, err := pool.Get(hostIDFrom(req, pool))
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
+		res, err := backup.BackupVolume(ctx, dc.CLI, name)
 		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}

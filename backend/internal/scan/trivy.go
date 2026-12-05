@@ -123,36 +123,58 @@ func ScanImage(ctx context.Context, imageRef string) (*Report, error) {
 }
 
 func runTrivyLocal(ctx context.Context, bin, imageRef string) (*Report, error) {
-	cmd := exec.CommandContext(ctx, bin, "image", "--scanners", "vuln", "--format", "json", "--quiet", imageRef)
-	var out bytes.Buffer
+	cmd := exec.CommandContext(ctx, bin, "image", "--scanners", "vuln", "--format", "json", "--quiet", "--", imageRef)
+	var out, errOut bytes.Buffer
 	cmd.Stdout = &out
-	cmd.Stderr = &out
+	cmd.Stderr = &errOut
 	if err := cmd.Run(); err != nil {
-		return nil, fmt.Errorf("trivy falhou: %s", strings.TrimSpace(out.String()))
+		return nil, fmt.Errorf("trivy falhou: %s", errorTail(errOut.String(), err))
 	}
 	return parseTrivyJSON(imageRef, out.String())
 }
 
 func runTrivyDocker(ctx context.Context, imageRef string) (*Report, error) {
 	args := []string{
-		"run", "--rm",
+		"run", "--rm", "--quiet",
 		"-v", dockerSockMount(),
+		// Keeps the vulnerability database between scans instead of
+		// downloading it every time.
+		"-v", "dockerpilot-trivy-cache:/root/.cache/",
 		trivyDockerImage,
-		"image", "--scanners", "vuln", "--format", "json", "--quiet",
+		"image", "--scanners", "vuln", "--format", "json", "--quiet", "--",
 		imageRef,
 	}
 	cmd := exec.CommandContext(ctx, "docker", args...)
-	var out bytes.Buffer
+	var out, errOut bytes.Buffer
 	cmd.Stdout = &out
-	cmd.Stderr = &out
+	cmd.Stderr = &errOut
 	if err := cmd.Run(); err != nil {
-		msg := strings.TrimSpace(out.String())
-		if msg == "" {
-			msg = err.Error()
-		}
-		return nil, fmt.Errorf("trivy (docker) falhou: %s", msg)
+		return nil, fmt.Errorf("trivy (docker) falhou: %s", errorTail(errOut.String(), err))
 	}
 	return parseTrivyJSON(imageRef, out.String())
+}
+
+// errorTail keeps the end of stderr, where Trivy writes its FATAL line, and
+// drops image pull progress so the real cause is what the user reads.
+func errorTail(stderr string, err error) string {
+	var keep []string
+	for _, line := range strings.Split(stderr, "\n") {
+		l := strings.TrimSpace(line)
+		if l == "" || strings.Contains(l, "Pulling fs layer") || strings.Contains(l, "Download complete") ||
+			strings.Contains(l, "Pull complete") || strings.Contains(l, "Waiting") || strings.Contains(l, "Verifying Checksum") ||
+			strings.HasPrefix(l, "Digest:") || strings.HasPrefix(l, "Status:") || strings.Contains(l, "Pulling from") ||
+			strings.HasPrefix(l, "Unable to find image") {
+			continue
+		}
+		keep = append(keep, l)
+	}
+	if len(keep) > 8 {
+		keep = keep[len(keep)-8:]
+	}
+	if len(keep) == 0 {
+		return err.Error()
+	}
+	return strings.Join(keep, "\n")
 }
 
 // dockerSockMount devolve -v para o socket do Docker (Linux/macOS/Windows Desktop).

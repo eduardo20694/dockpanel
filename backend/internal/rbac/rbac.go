@@ -65,3 +65,30 @@ func CanReadAudit(role string) bool {
 		return false
 	}
 }
+
+// Rank orders roles by power: admin > operator > auditor > viewer. Unknown
+// roles rank 0.
+func Rank(role string) int {
+	switch strings.ToLower(strings.TrimSpace(role)) {
+	case RoleAdmin:
+		return 4
+	case RoleOperator:
+		return 3
+	case RoleAuditor:
+		return 2
+	case RoleViewer:
+		return 1
+	default:
+		return 0
+	}
+}
+
+// CanGrant reports whether a caller with role granter may hand out role, for
+// example in an API key or a guest session. Nobody can grant more than they
+// have. An empty granter means authentication is off, where any role goes.
+func CanGrant(granter, role string) bool {
+	if strings.TrimSpace(granter) == "" {
+		return Rank(role) > 0
+	}
+	return Rank(role) > 0 && Rank(role) <= Rank(granter)
+}

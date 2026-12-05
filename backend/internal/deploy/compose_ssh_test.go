@@ -1,6 +1,9 @@
 package deploy
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestIsSSHHost(t *testing.T) {
 	if !IsSSHHost("ssh://root@1.2.3.4") {
@@ -26,5 +29,27 @@ func TestResolveComposePath(t *testing.T) {
 func TestShellQuote(t *testing.T) {
 	if shellQuote("/root/dockpanel") != "'/root/dockpanel'" {
 		t.Fatal(shellQuote("/root/dockpanel"))
+	}
+}
+
+func TestSSHArgs(t *testing.T) {
+	cases := map[string][]string{
+		"ssh://root@1.2.3.4":    {"--", "root@1.2.3.4"},
+		"ssh://deploy@vps:2222": {"-p", "2222", "--", "deploy@vps"},
+		"ssh://vps.example.com": {"--", "vps.example.com"},
+	}
+	for in, want := range cases {
+		got, err := sshArgs(in)
+		if err != nil {
+			t.Fatalf("%s: %v", in, err)
+		}
+		if strings.Join(got, " ") != strings.Join(want, " ") {
+			t.Errorf("%s: got %v want %v", in, got, want)
+		}
+	}
+	for _, bad := range []string{"ssh://-oProxyCommand=touch%20x", "ssh://-oProxyCommand=x@host", "tcp://1.2.3.4:2375", "ssh://"} {
+		if _, err := sshArgs(bad); err == nil {
+			t.Errorf("%s deveria ser recusado", bad)
+		}
 	}
 }

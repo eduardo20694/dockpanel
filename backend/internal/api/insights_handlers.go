@@ -28,6 +28,15 @@ func (s *Server) listStacks(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	if u := userFromContext(r); u != nil && len(u.Stacks) > 0 {
+		kept := result[:0]
+		for _, st := range result {
+			if containsStr(u.Stacks, st.Project) {
+				kept = append(kept, st)
+			}
+		}
+		result = kept
+	}
 	writeJSON(w, result)
 }
 

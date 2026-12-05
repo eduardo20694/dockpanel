@@ -3,10 +3,19 @@ package api
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 	"time"
+
+	"dockerpilot/internal/rbac"
 
 	"github.com/go-chi/chi/v5"
 )
+
+func writeForbidden(w http.ResponseWriter, msg string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusForbidden)
+	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg})
+}
 
 func (s *Server) listAPIKeys(w http.ResponseWriter, r *http.Request) {
 	if s.Keys == nil {
@@ -39,17 +48,33 @@ func (s *Server) createAPIKey(w http.ResponseWriter, r *http.Request) {
 	}
 	orgID := orgFrom(r)
 	userID := body.UserID
-	role := body.Role
+	role := strings.ToLower(strings.TrimSpace(body.Role))
+	callerRole := ""
 	if u := userFromContext(r); u != nil {
+		callerRole = u.Role
 		if userID == "" {
 			userID = u.ID
 		}
 		if role == "" {
 			role = u.Role
 		}
+		// Only an admin may issue a key on behalf of someone else.
+		if userID != u.ID && rbac.Rank(u.Role) < rbac.Rank(rbac.RoleAdmin) {
+			writeForbidden(w, "só um admin emite chave para outra pessoa")
+			return
+		}
+		// A scoped or guest key must not mint unscoped keys.
+		if u.KeyID != "" && (u.Guest || len(u.Hosts) > 0 || len(u.Stacks) > 0) {
+			writeForbidden(w, "chave com escopo não emite outras chaves")
+			return
+		}
 	}
 	if role == "" {
 		role = "operator"
+	}
+	if !rbac.CanGrant(callerRole, role) {
+		writeForbidden(w, "papel acima do seu: não é possível emitir chave "+role)
+		return
 	}
 	ttl := time.Duration(body.TTLDays) * 24 * time.Hour
 	token, key, err := s.Keys.Issue(orgID, userID, body.Name, role, ttl)

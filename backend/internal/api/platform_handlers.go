@@ -10,6 +10,7 @@ import (
 	"dockerpilot/internal/audit"
 	"dockerpilot/internal/deploy"
 	"dockerpilot/internal/gitops"
+	"dockerpilot/internal/rbac"
 	"dockerpilot/internal/report"
 	"dockerpilot/internal/secrets"
 	"dockerpilot/internal/templates"
@@ -294,7 +295,27 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"error":"json inválido"}`, http.StatusBadRequest)
 		return
 	}
-	token, key, err := s.Keys.IssueGuest(orgOf(r), body.Name, body.Role, body.Hours, body.Stacks, body.Hosts)
+	// A guest is never more powerful than whoever invites them, and an admin
+	// guest would sidestep the stack/host scope that is the point of a guest.
+	role := strings.ToLower(strings.TrimSpace(body.Role))
+	if role == "" {
+		role = "operator"
+	}
+	if role == rbac.RoleAdmin {
+		writeForbidden(w, "sessão de consultor não pode ser admin")
+		return
+	}
+	if u := userFromContext(r); u != nil {
+		if u.KeyID != "" && (u.Guest || len(u.Hosts) > 0 || len(u.Stacks) > 0) {
+			writeForbidden(w, "chave com escopo não convida consultores")
+			return
+		}
+		if !rbac.CanGrant(u.Role, role) {
+			writeForbidden(w, "papel acima do seu: não é possível convidar como "+role)
+			return
+		}
+	}
+	token, key, err := s.Keys.IssueGuest(orgOf(r), body.Name, role, body.Hours, body.Stacks, body.Hosts)
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -371,6 +392,11 @@ func (s *Server) deployTemplate(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"error":"stack fora do escopo"}`, http.StatusForbidden)
 		return
 	}
+	dockerHost, err := s.selectedDockerHost(r)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
 	prep, err := templates.Prepare(templates.Request{
 		ID: chi.URLParam(r, "id"), Stack: body.Stack, ProjectPath: body.ProjectPath, Vars: body.Vars,
 	}, s.dataDir())
@@ -388,7 +414,7 @@ func (s *Server) deployTemplate(w http.ResponseWriter, r *http.Request) {
 	}
 	s.auditAccess(r, "secrets inject", body.Stack)
 	res, err := deploy.RunCompose(r.Context(), deploy.ComposeRequest{
-		ProjectPath: prep.Dir, Action: "up", Detach: true, ExtraEnv: prep.Env,
+		ProjectPath: prep.Dir, Action: "up", Detach: true, ExtraEnv: prep.Env, DockerHost: dockerHost,
 	})
 	if err != nil {
 		w.Header().Set("Content-Type", "application/json")

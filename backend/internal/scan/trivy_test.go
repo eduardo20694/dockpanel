@@ -86,3 +86,11 @@ func TestDockerSockMount(t *testing.T) {
 		t.Fatalf("mount %q", m)
 	}
 }
+
+func TestErrorTailDropsPullProgress(t *testing.T) {
+	stderr := "Unable to find image 'aquasec/trivy:latest' locally\nlatest: Pulling from aquasec/trivy\n80797454ceb7: Pulling fs layer\n80797454ceb7: Download complete\n2026-12-05T02:11:21Z\tFATAL\tFatal error\trun error: init error: DB error: failed to download vulnerability DB\n"
+	got := errorTail(stderr, nil)
+	if !strings.Contains(got, "FATAL") || strings.Contains(got, "Pulling") {
+		t.Fatalf("got %q", got)
+	}
+}

@@ -23,14 +23,18 @@ var composeFileNames = []string{
 }
 
 type ComposeRequest struct {
-	ProjectPath string            `json:"projectPath"`
-	Action      string            `json:"action"`
-	Build       bool              `json:"build"`
-	Detach      bool              `json:"detach"`
-	DockerHost  string            `json:"dockerHost"`
-	Tail        int               `json:"tail"` // logs: linhas (padrão 100)
-	ExtraEnv    []string          `json:"-"`
-	SecretFiles map[string][]byte `json:"-"`
+	ProjectPath string `json:"projectPath"`
+	Action      string `json:"action"`
+	Build       bool   `json:"build"`
+	Detach      bool   `json:"detach"`
+	DockerHost  string `json:"-"` // always set by the server from the selected host
+	// RemoteProject: ProjectPath is a folder on the ssh:// host itself, so
+	// compose runs there over ssh. Otherwise compose runs here, against
+	// DOCKER_HOST, with files that Dockpilot wrote locally.
+	RemoteProject bool              `json:"-"`
+	Tail          int               `json:"tail"` // logs: linhas (padrão 100)
+	ExtraEnv      []string          `json:"-"`
+	SecretFiles   map[string][]byte `json:"-"`
 }
 
 type ServiceStatus struct {
@@ -121,7 +125,7 @@ func findComposeFile(dir string) (string, error) {
 }
 
 func RunCompose(ctx context.Context, req ComposeRequest) (*ComposeResult, error) {
-	if IsSSHHost(req.DockerHost) {
+	if IsSSHHost(req.DockerHost) && req.RemoteProject {
 		remotePath := ResolveComposePath(req.DockerHost, req.ProjectPath)
 		return runComposeSSH(ctx, req.DockerHost, remotePath, req)
 	}

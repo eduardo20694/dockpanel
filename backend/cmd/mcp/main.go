@@ -488,6 +488,8 @@ func registerDeployCompose(s *server.MCPServer, pool *dockerclient.Pool) {
 			Build:       build,
 			Detach:      detach,
 			DockerHost:  dockerHost,
+			// project_path names a folder on that host.
+			RemoteProject: deploy.IsSSHHost(dockerHost),
 		})
 		if err != nil {
 			msg := err.Error()
