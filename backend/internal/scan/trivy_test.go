@@ -94,3 +94,25 @@ func TestErrorTailDropsPullProgress(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 }
+
+func TestTrivyDockerArgsExtraCA(t *testing.T) {
+	t.Setenv("DOCKERPILOT_TRIVY_CA", "")
+	plain := strings.Join(trivyDockerArgs("busybox:1.36"), " ")
+	if strings.Contains(plain, "SSL_CERT_DIR") || !strings.HasSuffix(plain, "-- busybox:1.36") {
+		t.Fatalf("args sem CA: %s", plain)
+	}
+	t.Setenv("DOCKERPILOT_TRIVY_CA", "/etc/empresa/ca.pem")
+	args := strings.Join(trivyDockerArgs("busybox:1.36"), " ")
+	for _, want := range []string{
+		"-v /etc/empresa/ca.pem:/dockerpilot-ca/extra-ca.crt:ro",
+		"-e SSL_CERT_DIR=/etc/ssl/certs:/dockerpilot-ca",
+	} {
+		if !strings.Contains(args, want) {
+			t.Fatalf("faltou %q em %s", want, args)
+		}
+	}
+	// The CA flags go to docker, before the image name, not to trivy.
+	if strings.Index(args, "SSL_CERT_DIR") > strings.Index(args, trivyDockerImage) {
+		t.Fatalf("flags de CA depois da imagem: %s", args)
+	}
+}

@@ -134,16 +134,7 @@ func runTrivyLocal(ctx context.Context, bin, imageRef string) (*Report, error) {
 }
 
 func runTrivyDocker(ctx context.Context, imageRef string) (*Report, error) {
-	args := []string{
-		"run", "--rm", "--quiet",
-		"-v", dockerSockMount(),
-		// Keeps the vulnerability database between scans instead of
-		// downloading it every time.
-		"-v", "dockerpilot-trivy-cache:/root/.cache/",
-		trivyDockerImage,
-		"image", "--scanners", "vuln", "--format", "json", "--quiet", "--",
-		imageRef,
-	}
+	args := trivyDockerArgs(imageRef)
 	cmd := exec.CommandContext(ctx, "docker", args...)
 	var out, errOut bytes.Buffer
 	cmd.Stdout = &out
@@ -152,6 +143,37 @@ func runTrivyDocker(ctx context.Context, imageRef string) (*Report, error) {
 		return nil, fmt.Errorf("trivy (docker) falhou: %s", errorTail(errOut.String(), err))
 	}
 	return parseTrivyJSON(imageRef, out.String())
+}
+
+// trivyCAMountDir is where an extra CA bundle lands inside the Trivy container.
+const trivyCAMountDir = "/dockerpilot-ca"
+
+// trivyDockerArgs builds the `docker run` for the Trivy container.
+//
+// DOCKERPILOT_TRIVY_CA points at a PEM file on the Docker host with extra
+// certificate authorities, for networks that inspect TLS (a corporate proxy,
+// for instance). Trivy is a Go program: SSL_CERT_DIR adds the mounted folder
+// to the image's own trust store instead of replacing it, so public
+// registries keep working.
+func trivyDockerArgs(imageRef string) []string {
+	args := []string{
+		"run", "--rm", "--quiet",
+		"-v", dockerSockMount(),
+		// Keeps the vulnerability database between scans instead of
+		// downloading it every time.
+		"-v", "dockerpilot-trivy-cache:/root/.cache/",
+	}
+	if ca := strings.TrimSpace(os.Getenv("DOCKERPILOT_TRIVY_CA")); ca != "" {
+		args = append(args,
+			"-v", ca+":"+trivyCAMountDir+"/extra-ca.crt:ro",
+			"-e", "SSL_CERT_DIR=/etc/ssl/certs:"+trivyCAMountDir,
+		)
+	}
+	return append(args,
+		trivyDockerImage,
+		"image", "--scanners", "vuln", "--format", "json", "--quiet", "--",
+		imageRef,
+	)
 }
 
 // errorTail keeps the end of stderr, where Trivy writes its FATAL line, and

@@ -91,7 +91,9 @@ DOCKERPILOT_JWT_SECRET=<segredo-com-32-ou-mais>
 DOCKERPILOT_HOSTS=[{"id":"local","label":"Docker","dockerHost":""}]
 ```
 
-Opcionais: `DOCKERPILOT_SECRETS_KEY` (cofre e credenciais de git), `DOCKERPILOT_PUBLIC_URL`, `DOCKERPILOT_CI_WORKERS`, `DOCKERPILOT_READONLY=1`, `DOCKERPILOT_OIDC_ISSUER`, `DOCKERPILOT_OIDC_CLIENT_ID`, `DOCKERPILOT_OIDC_HMAC_SECRET`, `DOCKERPILOT_OIDC_ADMIN_GROUP`, `DOCKERPILOT_CPU_USD_HOUR`, `DOCKERPILOT_MEM_GB_USD_HOUR`, `DOCKERPILOT_DATA_DIR`, `DOCKERPILOT_COMPOSE_PATH`, `DOCKERPILOT_LOG_RETENTION_DAYS`.
+Opcionais: `DOCKERPILOT_SECRETS_KEY` (cofre e credenciais de git), `DOCKERPILOT_PUBLIC_URL`, `DOCKERPILOT_CI_WORKERS`, `DOCKERPILOT_READONLY=1`, `DOCKERPILOT_OIDC_ISSUER`, `DOCKERPILOT_OIDC_CLIENT_ID`, `DOCKERPILOT_OIDC_HMAC_SECRET`, `DOCKERPILOT_OIDC_ADMIN_GROUP`, `DOCKERPILOT_CPU_USD_HOUR`, `DOCKERPILOT_MEM_GB_USD_HOUR`, `DOCKERPILOT_DATA_DIR`, `DOCKERPILOT_COMPOSE_PATH`, `DOCKERPILOT_LOG_RETENTION_DAYS`, `DOCKERPILOT_TRIVY_CA`.
+
+O scan de CVE usa o binário `trivy` se ele estiver no PATH; sem ele, roda o container `aquasec/trivy` e guarda a base no volume `dockerpilot-trivy-cache`. Em rede que inspeciona TLS (proxy corporativo), aponte `DOCKERPILOT_TRIVY_CA` para um arquivo PEM no host do Docker com o CA da empresa: ele entra no container somado aos CAs públicos, então os registries comuns continuam funcionando.
 
 Papéis: `admin` administra pessoas e times; `operator` opera containers e stacks; `auditor` só lê, inclusive a trilha; `viewer` lê e não vê a trilha.
 
