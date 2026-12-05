@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
 
-const shots = '/opt/cursor/artifacts/screenshots'
+const shots = process.env.SCREENSHOT_DIR || path.join('test-results', 'screenshots')
 
 async function mockApi(page: Page, opts?: { anonymous?: boolean }) {
   let gitEnabled = true
@@ -36,18 +36,12 @@ async function mockApi(page: Page, opts?: { anonymous?: boolean }) {
         { id: 'prod', label: 'Produção', dockerHost: '', kind: 'docker', detectedKind: 'docker', status: 'online', detail: 'Docker sem Swarm ativo.', capabilities: ['containers', 'compose', 'imagens'] },
         { id: 'swarm', label: 'Swarm local', dockerHost: '', kind: 'swarm', detectedKind: 'swarm', role: 'manager', status: 'online', detail: 'Docker com Swarm ativo. Este nó é manager.', capabilities: ['containers', 'swarm'] },
         { id: 'worker', label: 'Worker', dockerHost: '', kind: 'swarm', detectedKind: 'swarm', role: 'worker', status: 'online', detail: 'Este nó é worker: a gestão do Swarm fica no manager.' },
-        { id: 'kind', label: 'Kind', dockerHost: '', kind: 'kubernetes', detectedKind: 'kubernetes', status: 'online', detail: 'Contexto kind-dockpilot descoberto no kubeconfig.' },
-        { id: 'old', label: 'Cluster antigo', dockerHost: '', kind: 'kubernetes', detectedKind: 'kubernetes', status: 'offline', detail: 'Falha de conexão: connection refused' },
+        { id: 'old', label: 'Servidor antigo', dockerHost: 'ssh://deploy@10.0.0.9', kind: 'docker', detectedKind: 'docker', status: 'offline', detail: 'Falha de conexão: connection refused' },
       ] })
     }
     if (p.endsWith('/swarm/nodes')) return json({ nodes: [{ id: 'n1', hostname: 'manager', role: 'manager', state: 'ready', leader: true }] })
     if (p.endsWith('/swarm/services')) return json({ services: [{ id: 's1', name: 'web', image: 'nginx:1.27', replicas: 2, running: 2, stack: 'loja' }] })
     if (p.endsWith('/swarm/stacks')) return json({ stacks: [{ name: 'loja', services: ['loja_web'] }] })
-    if (p.endsWith('/k8s/namespaces')) return json({ namespaces: [{ name: 'default', status: 'Active' }, { name: 'app', status: 'Active' }] })
-    if (p.endsWith('/k8s/workloads')) return json({ workloads: [{ kind: 'Deployment', namespace: 'app', name: 'api', replicas: 2, ready: 2, image: 'ghcr.io/acme/api:1.4.0' }] })
-    if (p.endsWith('/k8s/pods')) return json({ pods: [{ namespace: 'app', name: 'api-0', phase: 'Running', restarts: 0, ready: '1/1' }] })
-    if (p.endsWith('/k8s/broke')) return json({ problems: [{ namespace: 'app', pod: 'worker', reason: 'CrashLoopBackOff', severity: 'critical' }] })
-    if (p.endsWith('/k8s/services')) return json({ services: [] })
     if (p.endsWith('/executive')) {
       return json({
         totalCritical: 1, totalWarning: 2, stacksCritical: 0, securityCritical: 1,
@@ -191,7 +185,6 @@ const tour: [string, string, string][] = [
   ['/problems', 'Erros & diagnóstico', 'problems'],
   ['/stacks', 'Stacks', 'stacks'],
   ['/swarm', 'Swarm', 'swarm'],
-  ['/kubernetes', 'Kubernetes', 'kubernetes'],
   ['/security', 'Segurança', 'security'],
   ['/alerts', 'Alertas', 'alerts'],
   ['/metrics', 'Métricas', 'metrics'],
@@ -257,7 +250,7 @@ test('telas principais nos dois temas', async ({ page }) => {
   await mockApi(page)
   await useTheme(page, 'dark')
   for (const [href, heading, file] of tour) {
-    const hostFor: Record<string, string> = { '/swarm': 'swarm', '/kubernetes': 'kind' }
+    const hostFor: Record<string, string> = { '/swarm': 'swarm' }
     if (hostFor[href]) await page.evaluate((id) => localStorage.setItem('dockerpilot-host', id), hostFor[href])
     await page.goto(href)
     await expect(page.getByRole('heading', { name: heading })).toBeVisible()
@@ -319,7 +312,7 @@ test('telas principais nos dois temas', async ({ page }) => {
   await useTheme(page, 'light')
   await page.evaluate(() => localStorage.setItem('dockerpilot-host', 'prod'))
   for (const [href, heading, file] of tour) {
-    const hostFor: Record<string, string> = { '/swarm': 'swarm', '/kubernetes': 'kind' }
+    const hostFor: Record<string, string> = { '/swarm': 'swarm' }
     if (hostFor[href]) await page.evaluate((id) => localStorage.setItem('dockerpilot-host', id), hostFor[href])
     await page.goto(href)
     await expect(page.getByRole('heading', { name: heading })).toBeVisible()

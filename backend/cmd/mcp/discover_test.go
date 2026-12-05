@@ -16,7 +16,7 @@ func TestDescribeEnvironmentsOffline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	envs := describeEnvironments(context.Background(), pool, nil)
+	envs := describeEnvironments(context.Background(), pool)
 	raw := ""
 	for _, env := range envs {
 		raw += env["id"].(string) + " " + env["kind"].(string) + " " + env["status"].(string) + " " + env["detail"].(string) + "\n"

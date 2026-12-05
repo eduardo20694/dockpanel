@@ -2,13 +2,10 @@ package api
 
 import (
 	"net/http"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
 	"dockerpilot/internal/dockerclient"
-	"dockerpilot/internal/kube"
 )
 
 func TestHostsShowDetectedStatusAndBlockSwarm(t *testing.T) {
@@ -20,25 +17,8 @@ func TestHostsShowDetectedStatusAndBlockSwarm(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir := t.TempDir()
-	path := filepath.Join(dir, "config")
-	if err := os.WriteFile(path, []byte(`apiVersion: v1
-kind: Config
-clusters:
-- name: c1
-  cluster: {server: https://127.0.0.1:1}
-contexts:
-- name: kind-dockpilot
-  context: {cluster: c1, user: u}
-users:
-- name: u
-  user: {token: t}
-`), 0o600); err != nil {
-		t.Fatal(err)
-	}
 	s := testServer(t)
 	s.Hosts = pool
-	s.Kube = kube.Open(SourceWait(path))
 	tok := login(t, s, "admin@dockpilot.dev", "secret-pass")
 
 	rr := do(s, http.MethodGet, "/api/hosts", "", tok)
@@ -52,8 +32,6 @@ users:
 		`"kind":"podman"`,
 		`"detectedKind":"podman"`,
 		`"manual":true`,
-		"Cluster antigo",
-		"kind-dockpilot",
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("falta %q em %s", want, body)
@@ -66,6 +44,30 @@ users:
 	}
 }
 
-func SourceWait(path string) []kube.Source {
-	return []kube.Source{{ID: "old", Label: "Cluster antigo", Kubeconfig: path, Context: "kind-dockpilot"}}
+// Kubernetes is no longer a kind of environment: a leftover kind=kubernetes
+// entry is dropped from the pool and the /api/k8s routes are gone.
+func TestHostsNeverReportKubernetes(t *testing.T) {
+	pool, err := dockerclient.NewPool([]dockerclient.HostConfig{
+		{ID: "cluster", Label: "Antigo", Kind: "kubernetes"},
+		{ID: "local", Label: "Local", DockerHost: "unix:///tmp/dockpilot-ausente.sock"},
+	}, "cluster")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pool.DefaultID() != "local" {
+		t.Fatalf("default %q", pool.DefaultID())
+	}
+	s := testServer(t)
+	s.Hosts = pool
+	tok := login(t, s, "admin@dockpilot.dev", "secret-pass")
+	body := do(s, http.MethodGet, "/api/hosts", "", tok).Body.String()
+	if strings.Contains(body, "kubernetes") || strings.Contains(body, `"id":"cluster"`) || !strings.Contains(body, `"id":"local"`) {
+		t.Fatalf("hosts: %s", body)
+	}
+	if rr := do(s, http.MethodGet, "/api/k8s/pods", "", tok); rr.Code != http.StatusNotFound {
+		t.Fatalf("/api/k8s ainda responde: %d", rr.Code)
+	}
+	if _, err := dockerclient.NewPool([]dockerclient.HostConfig{{ID: "so-k8s", Kind: "k8s"}}, "so-k8s"); err == nil {
+		t.Fatal("pool só com Kubernetes deveria falhar")
+	}
 }

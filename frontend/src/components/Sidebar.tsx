@@ -11,7 +11,6 @@ const groups = [
       { to: '/problems', label: 'Erros', icon: AlertIcon },
       { to: '/stacks', label: 'Stacks', icon: StackIcon },
       { to: '/swarm', label: 'Swarm', icon: StackIcon },
-      { to: '/kubernetes', label: 'Kubernetes', icon: NetworkIcon },
       { to: '/security', label: 'Segurança', icon: ShieldIcon },
       { to: '/alerts', label: 'Alertas', icon: BellIcon },
       { to: '/metrics', label: 'Métricas', icon: ChartIcon },
@@ -52,10 +51,8 @@ const groups = [
 
 function visible<T extends { to: string }>(items: T[], hosts: DockerHost[], hostKind: string, hostRole: string) {
   const manager = hosts.some((h) => h.kind === 'swarm' && h.role === 'manager') || (hostKind === 'swarm' && hostRole === 'manager')
-  const cluster = hosts.some((h) => h.kind === 'kubernetes' || h.kind === 'k8s') || hostKind === 'kubernetes'
   return items.filter((it) => {
     if (it.to === '/swarm') return manager
-    if (it.to === '/kubernetes') return cluster
     return true
   })
 }

@@ -184,9 +184,8 @@ func TestIntegrationRBACReadonlySSOAndStacks(t *testing.T) {
 	if costRR.Code != 200 || !strings.Contains(costRR.Body.String(), "cpuPerCoreHour") {
 		t.Fatalf("cost %d %s", costRR.Code, costRR.Body.String())
 	}
-	k8s := do(s, http.MethodPost, "/api/proxy/kubernetes", `{"method":"GET","path":"/api/v1/pods"}`, admin)
-	if k8s.Code != http.StatusNotImplemented {
-		t.Fatalf("k8s %d %s", k8s.Code, k8s.Body.String())
+	if gone := do(s, http.MethodPost, "/api/proxy/kubernetes", `{"method":"GET","path":"/api/v1/pods"}`, admin); gone.Code != http.StatusNotFound {
+		t.Fatalf("proxy kubernetes ainda existe: %d %s", gone.Code, gone.Body.String())
 	}
 	bad := do(s, http.MethodPost, "/api/proxy/docker", `{"method":"GET","path":"../etc/passwd"}`, admin)
 	if bad.Code != http.StatusBadRequest {

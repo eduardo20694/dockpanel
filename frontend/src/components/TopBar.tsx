@@ -20,7 +20,6 @@ const titles: Record<string, string> = {
   '/relatorio': 'Relatório',
   '/stacks': 'Stacks',
   '/swarm': 'Swarm',
-  '/kubernetes': 'Kubernetes',
   '/identidade': 'Identidade',
   '/agentes': 'Agentes',
   '/observabilidade': 'Observabilidade',

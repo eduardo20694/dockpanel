@@ -1,12 +1,14 @@
 package dockerclient
 
 import (
-	"dockerpilot/internal/envx"
 	"encoding/json"
 	"fmt"
+	"log"
 	"os"
 	"strings"
 	"sync"
+
+	"dockerpilot/internal/envx"
 )
 
 type HostConfig struct {
@@ -14,8 +16,13 @@ type HostConfig struct {
 	Label      string `json:"label"`
 	Kind       string `json:"kind,omitempty"`
 	DockerHost string `json:"dockerHost"`
-	Kubeconfig string `json:"kubeconfig,omitempty"`
-	Context    string `json:"context,omitempty"`
+}
+
+// isKubernetes marks entries left over from when Dockpilot also drove
+// Kubernetes. Only Docker and Docker Swarm are supported now.
+func isKubernetes(h HostConfig) bool {
+	k := strings.ToLower(strings.TrimSpace(h.Kind))
+	return k == "kubernetes" || k == "k8s"
 }
 
 type Pool struct {
@@ -52,6 +59,21 @@ func NewPoolFromEnv() (*Pool, error) {
 }
 
 func NewPool(hosts []HostConfig, defaultID string) (*Pool, error) {
+	var kept []HostConfig
+	for _, h := range hosts {
+		if isKubernetes(h) {
+			log.Printf("aviso: host %q ignorado: Kubernetes não é mais suportado (só Docker e Docker Swarm)", h.ID)
+			continue
+		}
+		kept = append(kept, h)
+	}
+	if len(kept) == 0 {
+		return nil, fmt.Errorf("nenhum host Docker em DOCKERPILOT_HOSTS (Kubernetes não é mais suportado)")
+	}
+	hosts = kept
+	if !containsHost(hosts, defaultID) {
+		defaultID = hosts[0].ID
+	}
 	p := &Pool{
 		hosts:     append([]HostConfig(nil), hosts...),
 		baseline:  make(map[string]HostConfig, len(hosts)),
@@ -64,9 +86,6 @@ func NewPool(hosts []HostConfig, defaultID string) (*Pool, error) {
 		}
 		h := p.hosts[i]
 		p.baseline[h.ID] = h
-		if h.Kind == "kubernetes" || h.Kind == "k8s" {
-			continue
-		}
 		cli, err := newWithHost(h.DockerHost)
 		if err != nil {
 			return nil, fmt.Errorf("host %q: %w", h.ID, err)
@@ -214,4 +233,13 @@ func (p *Pool) MergeHosts(hosts []HostConfig) error {
 		}
 	}
 	return nil
+}
+
+func containsHost(hosts []HostConfig, id string) bool {
+	for _, h := range hosts {
+		if h.ID == id {
+			return true
+		}
+	}
+	return false
 }

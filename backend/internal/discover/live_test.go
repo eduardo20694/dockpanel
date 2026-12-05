@@ -3,7 +3,6 @@ package discover
 import (
 	"context"
 	"os"
-	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -52,26 +51,5 @@ func TestLiveEngineAndUnreachable(t *testing.T) {
 		if view.Role != "" || view.ManageSwarm() || view.Status == "offline" {
 			t.Fatalf("sem swarm %+v facts=%+v", view, okFacts)
 		}
-	}
-}
-
-func TestLiveKindContext(t *testing.T) {
-	if _, err := exec.LookPath("kind"); err != nil {
-		t.Skip("sem kind")
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "kind", "get", "kubeconfig", "--name", "dockpilot")
-	out, err := cmd.Output()
-	if err != nil || len(out) == 0 {
-		t.Skip("cluster kind ausente")
-	}
-	path := t.TempDir() + "/config"
-	if err := os.WriteFile(path, out, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	targets, err := ExpandKube("kind", "Kind", path, "")
-	if err != nil || len(targets) == 0 || targets[0].Status != "online" || targets[0].Context == "" {
-		t.Fatalf("%+v %v", targets, err)
 	}
 }

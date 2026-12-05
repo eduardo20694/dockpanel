@@ -3,12 +3,10 @@ package main
 import (
 	"context"
 	"encoding/json"
-
 	"fmt"
 
 	"dockerpilot/internal/discover"
 	"dockerpilot/internal/dockerclient"
-	"dockerpilot/internal/kube"
 	"dockerpilot/internal/swarm"
 
 	"github.com/docker/docker/client"
@@ -16,7 +14,7 @@ import (
 	"github.com/mark3labs/mcp-go/server"
 )
 
-func registerOrchestratorTools(s *server.MCPServer, pool *dockerclient.Pool, clusters *kube.Set) {
+func registerOrchestratorTools(s *server.MCPServer, pool *dockerclient.Pool) {
 	text := func(v any) *mcp.CallToolResult {
 		raw, _ := json.MarshalIndent(v, "", "  ")
 		return mcp.NewToolResultText(string(raw))
@@ -47,13 +45,6 @@ func registerOrchestratorTools(s *server.MCPServer, pool *dockerclient.Pool, clu
 		}
 		return dc.CLI, nil
 	}
-	clusterOf := func(req mcp.CallToolRequest) (*kube.Cluster, error) {
-		if clusters == nil {
-			return nil, errNoCluster
-		}
-		return clusters.Get(req.GetString("host_id", ""))
-	}
-
 	add := func(name, desc string, fn server.ToolHandlerFunc, opts ...mcp.ToolOption) {
 		opts = append([]mcp.ToolOption{mcp.WithDescription(desc), mcp.WithString("host_id", mcp.Description("ambiente (list_environments)"))}, opts...)
 		s.AddTool(mcp.NewTool(name, opts...), fn)
@@ -189,129 +180,4 @@ func registerOrchestratorTools(s *server.MCPServer, pool *dockerclient.Pool, clu
 		}
 		return mcp.NewToolResultText(out), nil
 	}, mcp.WithString("name", mcp.Required()), mcp.WithString("compose", mcp.Required()))
-	add("k8s_namespaces", "Lista namespaces do cluster Kubernetes selecionado.", func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		c, err := clusterOf(req)
-		if err != nil {
-			return mcp.NewToolResultError(err.Error()), nil
-		}
-		list, err := c.Namespaces(ctx)
-		if err != nil {
-			return mcp.NewToolResultError(err.Error()), nil
-		}
-		return text(list), nil
-	})
-	add("k8s_workloads", "Lista Deployments, StatefulSets e DaemonSets.", func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		c, err := clusterOf(req)
-		if err != nil {
-			return mcp.NewToolResultError(err.Error()), nil
-		}
-		list, err := c.Workloads(ctx, req.GetString("namespace", ""))
-		if err != nil {
-			return mcp.NewToolResultError(err.Error()), nil
-		}
-		return text(list), nil
-	}, mcp.WithString("namespace"))
-	add("k8s_pods", "Lista pods do namespace.", func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		c, err := clusterOf(req)
-		if err != nil {
-			return mcp.NewToolResultError(err.Error()), nil
-		}
-		list, err := c.Pods(ctx, req.GetString("namespace", ""))
-		if err != nil {
-			return mcp.NewToolResultError(err.Error()), nil
-		}
-		return text(list), nil
-	}, mcp.WithString("namespace"))
-	add("k8s_pod_logs", "Lê o log de um pod.", func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		c, err := clusterOf(req)
-		if err != nil {
-			return mcp.NewToolResultError(err.Error()), nil
-		}
-		logs, err := c.PodLogs(ctx, req.GetString("namespace", "default"), req.GetString("pod", ""), req.GetString("container", ""), 200)
-		if err != nil {
-			return mcp.NewToolResultError(err.Error()), nil
-		}
-		return mcp.NewToolResultText(logs), nil
-	}, mcp.WithString("namespace"), mcp.WithString("pod", mcp.Required()), mcp.WithString("container"))
-	add("k8s_what_broke", "Aponta CrashLoopBackOff, ImagePullBackOff, OOMKilled e pods Pending.", func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		c, err := clusterOf(req)
-		if err != nil {
-			return mcp.NewToolResultError(err.Error()), nil
-		}
-		list, err := c.WhatBroke(ctx, req.GetString("namespace", ""))
-		if err != nil {
-			return mcp.NewToolResultError(err.Error()), nil
-		}
-		return text(list), nil
-	}, mcp.WithString("namespace"))
-	add("k8s_events", "Lista eventos do namespace.", func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		c, err := clusterOf(req)
-		if err != nil {
-			return mcp.NewToolResultError(err.Error()), nil
-		}
-		list, err := c.Events(ctx, req.GetString("namespace", ""))
-		if err != nil {
-			return mcp.NewToolResultError(err.Error()), nil
-		}
-		return text(list), nil
-	}, mcp.WithString("namespace"))
-	add("k8s_apply", "Aplica um manifesto YAML (Namespace, Deployment, StatefulSet, DaemonSet, Service, Ingress, ConfigMap).", func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		if err := ensureWritable(); err != nil {
-			return mcp.NewToolResultError(err.Error()), nil
-		}
-		c, err := clusterOf(req)
-		if err != nil {
-			return mcp.NewToolResultError(err.Error()), nil
-		}
-		applied, err := c.ApplyYAML(ctx, []byte(req.GetString("yaml", "")), req.GetString("namespace", "default"))
-		if err != nil {
-			return mcp.NewToolResultError(err.Error()), nil
-		}
-		return text(applied), nil
-	}, mcp.WithString("yaml", mcp.Required()), mcp.WithString("namespace"))
-	add("k8s_scale", "Escala um Deployment ou StatefulSet.", func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		if err := ensureWritable(); err != nil {
-			return mcp.NewToolResultError(err.Error()), nil
-		}
-		c, err := clusterOf(req)
-		if err != nil {
-			return mcp.NewToolResultError(err.Error()), nil
-		}
-		if err := c.Scale(ctx, req.GetString("kind", "Deployment"), req.GetString("namespace", "default"), req.GetString("name", ""), int32(atoi(req.GetString("replicas", "1")))); err != nil {
-			return mcp.NewToolResultError(err.Error()), nil
-		}
-		return text(map[string]bool{"ok": true}), nil
-	}, mcp.WithString("name", mcp.Required()), mcp.WithString("namespace"), mcp.WithString("kind"), mcp.WithString("replicas", mcp.Required()))
-	add("k8s_rollout", "Reinicia o rollout de um Deployment, StatefulSet ou DaemonSet.", func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		if err := ensureWritable(); err != nil {
-			return mcp.NewToolResultError(err.Error()), nil
-		}
-		c, err := clusterOf(req)
-		if err != nil {
-			return mcp.NewToolResultError(err.Error()), nil
-		}
-		if err := c.RolloutRestart(ctx, req.GetString("kind", "Deployment"), req.GetString("namespace", "default"), req.GetString("name", "")); err != nil {
-			return mcp.NewToolResultError(err.Error()), nil
-		}
-		return text(map[string]bool{"ok": true}), nil
-	}, mcp.WithString("name", mcp.Required()), mcp.WithString("namespace"), mcp.WithString("kind"))
-	add("k8s_undo", "Desfaz o Deployment para a ReplicaSet anterior.", func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		if err := ensureWritable(); err != nil {
-			return mcp.NewToolResultError(err.Error()), nil
-		}
-		c, err := clusterOf(req)
-		if err != nil {
-			return mcp.NewToolResultError(err.Error()), nil
-		}
-		if err := c.Undo(ctx, req.GetString("namespace", "default"), req.GetString("name", "")); err != nil {
-			return mcp.NewToolResultError(err.Error()), nil
-		}
-		return text(map[string]bool{"ok": true}), nil
-	}, mcp.WithString("name", mcp.Required()), mcp.WithString("namespace"))
 }
-
-var errNoCluster = errString("nenhum cluster Kubernetes configurado")
-
-type errString string
-
-func (e errString) Error() string { return string(e) }

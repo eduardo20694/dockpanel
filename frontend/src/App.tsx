@@ -33,7 +33,6 @@ import Access from './pages/Access'
 import Templates from './pages/Templates'
 import Report from './pages/Report'
 import Swarm from './pages/Swarm'
-import Kubernetes from './pages/Kubernetes'
 import Identity from './pages/Identity'
 import Agents from './pages/Agents'
 import Observe from './pages/Observe'
@@ -111,7 +110,6 @@ function AppRoutes() {
         <Route path="/arquivos" element={<Files />} />
         <Route path="/stacks" element={<Stacks />} />
         <Route path="/swarm" element={<Swarm />} />
-        <Route path="/kubernetes" element={<Kubernetes />} />
         <Route path="/security" element={<Security />} />
         <Route path="/alerts" element={<Alerts />} />
         <Route path="/containers" element={<Containers />} />

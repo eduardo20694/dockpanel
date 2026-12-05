@@ -18,7 +18,6 @@ const routes: PaletteItem[] = [
   { id: 'containers', to: '/containers', label: 'Containers', hint: 'Start, stop, logs, terminal' },
   { id: 'stacks', to: '/stacks', label: 'Stacks', hint: 'Projetos compose' },
   { id: 'swarm', to: '/swarm', label: 'Swarm', hint: 'Serviços, nós e stacks' },
-  { id: 'kubernetes', to: '/kubernetes', label: 'Kubernetes', hint: 'Workloads e pods' },
   { id: 'identity', to: '/identidade', label: 'Identidade', hint: 'OIDC, LDAP, TOTP e passkey' },
   { id: 'agents', to: '/agentes', label: 'Agentes', hint: 'Túnel de saída' },
   { id: 'observe', to: '/observabilidade', label: 'Observabilidade', hint: 'Prometheus e Grafana' },

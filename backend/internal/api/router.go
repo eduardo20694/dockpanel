@@ -13,7 +13,6 @@ import (
 	"dockerpilot/internal/dockerclient"
 	"dockerpilot/internal/envx"
 	"dockerpilot/internal/gitops"
-	"dockerpilot/internal/kube"
 	"dockerpilot/internal/logcenter"
 	"dockerpilot/internal/notify"
 	"dockerpilot/internal/org"
@@ -40,7 +39,6 @@ type Server struct {
 	GitOps   *gitops.Store
 	Secrets  *secrets.Store
 	Updates  *updates.Service
-	Kube     *kube.Set
 	Agents   *agent.Hub
 	MFA      *auth.MFAStore
 	rules    []notify.Rule
@@ -60,7 +58,6 @@ type Deps struct {
 	GitOps   *gitops.Store
 	Secrets  *secrets.Store
 	Updates  *updates.Service
-	Kube     *kube.Set
 	Agents   *agent.Hub
 	MFA      *auth.MFAStore
 	DataDir  string
@@ -73,7 +70,7 @@ func NewServerFromDeps(d Deps) *Server {
 	s := &Server{
 		Hosts: d.Hosts, Store: d.Store, LogStore: d.LogStore, Auth: d.Auth,
 		Audit: d.Audit, Orgs: d.Orgs, Resolved: d.Resolved, DataDir: d.DataDir,
-		Keys: d.Keys, GitOps: d.GitOps, Secrets: d.Secrets, Updates: d.Updates, Kube: d.Kube, Agents: d.Agents, MFA: d.MFA,
+		Keys: d.Keys, GitOps: d.GitOps, Secrets: d.Secrets, Updates: d.Updates, Agents: d.Agents, MFA: d.MFA,
 		Router: chi.NewRouter(),
 	}
 	s.routes()
@@ -149,23 +146,6 @@ func (s *Server) routes() {
 	r.Get("/api/swarm/stacks", s.swarmStacks)
 	r.Post("/api/swarm/stacks", s.swarmStackDeploy)
 	r.Delete("/api/swarm/stacks/{name}", s.swarmStackRemove)
-	r.Get("/api/k8s/namespaces", s.k8sNamespaces)
-	r.Get("/api/k8s/workloads", s.k8sWorkloads)
-	r.Get("/api/k8s/pods", s.k8sPods)
-	r.Get("/api/k8s/pods/{namespace}/{name}/logs", s.k8sPodLogs)
-	r.Post("/api/k8s/pods/{namespace}/{name}/exec", s.k8sPodExec)
-	r.Post("/api/k8s/pods/{namespace}/{name}/restart", s.k8sPodRestart)
-	r.Get("/api/k8s/services", s.k8sServices)
-	r.Get("/api/k8s/ingresses", s.k8sIngresses)
-	r.Get("/api/k8s/configmaps", s.k8sConfigMaps)
-	r.Get("/api/k8s/secrets", s.k8sSecrets)
-	r.Post("/api/k8s/scale", s.k8sScale)
-	r.Post("/api/k8s/rollout", s.k8sRollout)
-	r.Post("/api/k8s/undo", s.k8sUndo)
-	r.Get("/api/k8s/events", s.k8sEvents)
-	r.Get("/api/k8s/broke", s.k8sBroke)
-	r.Post("/api/k8s/apply", s.k8sApply)
-	r.Post("/api/k8s/helm", s.k8sHelm)
 	r.Get("/api/metrics/series", s.metricsSeries)
 	r.Get("/api/metrics/host", s.metricsHost)
 	r.Get("/api/history/alerts", s.listAlertHistory)
@@ -218,7 +198,6 @@ func (s *Server) routes() {
 	r.Post("/api/stacks/apply", s.applyStack)
 	r.Post("/api/stacks/rollback", s.rollbackStack)
 	r.Post("/api/proxy/docker", s.dockerProxy)
-	r.Post("/api/proxy/kubernetes", s.kubernetesProxy)
 	r.Get("/api/system/safe-prune", s.safePruneReport)
 	r.Get("/api/system/drift", s.composeDrift)
 	r.Get("/api/system/drift/deep", s.deepDrift)
