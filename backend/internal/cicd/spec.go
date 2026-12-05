@@ -70,7 +70,28 @@ type DeployStep struct {
 	Stack         string `yaml:"stack" json:"stack,omitempty"`
 	Service       string `yaml:"service" json:"service,omitempty"`
 	Image         string `yaml:"image" json:"image,omitempty"`
-	HealthTimeout int    `yaml:"healthTimeout" json:"healthTimeout,omitempty"`
+	HealthTimeout Seconds `yaml:"healthTimeout" json:"healthTimeout,omitempty"`
+}
+
+// Seconds reads a plain number of seconds (60) or a duration (90s, 2m).
+type Seconds int
+
+func (s *Seconds) UnmarshalYAML(n *yaml.Node) error {
+	v := strings.TrimSpace(n.Value)
+	if n.Kind != yaml.ScalarNode {
+		return fmt.Errorf("line %d: esperava segundos (60) ou duração (2m)", n.Line)
+	}
+	var i int
+	if _, err := fmt.Sscanf(v, "%d", &i); err == nil && fmt.Sprint(i) == v {
+		*s = Seconds(i)
+		return nil
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil {
+		return fmt.Errorf("line %d: %q não é segundos (60) nem duração (2m)", n.Line, v)
+	}
+	*s = Seconds(d.Round(time.Second) / time.Second)
+	return nil
 }
 
 // Kind is run, build or deploy.

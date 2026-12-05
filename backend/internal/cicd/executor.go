@@ -597,6 +597,17 @@ func (x *execution) loadSpec() error {
 
 func (x *execution) loadSecrets() error {
 	x.secretEnv = map[string]string{}
+	if cred, err := x.s.st.open("repo|"+x.repo.ID, x.repo.Credential); err == nil {
+		x.log.mask(cred)
+	}
+	// A pull request runs code nobody merged yet, maybe from a fork: it
+	// never sees the vault, pushes nothing and deploys nothing.
+	if x.snapshot().RefType == "pr" {
+		if x.pipe.SecretsFrom != "" {
+			x.log.Sys("pull request: os segredos do cofre não entram nesta execução")
+		}
+		return nil
+	}
 	if x.s.Secrets == nil || x.pipe.SecretsFrom == "" {
 		return nil
 	}
@@ -617,9 +628,6 @@ func (x *execution) loadSecrets() error {
 		sort.Strings(names)
 		x.log.Sys("segredos do cofre (%s): %s", x.pipe.SecretsFrom, strings.Join(names, ", "))
 		x.s.audit("cicd", x.pipe.OrgID, "cicd leu segredos de "+x.pipe.SecretsFrom, "execução "+x.run.ID)
-	}
-	if cred, err := x.s.st.open("repo|"+x.repo.ID, x.repo.Credential); err == nil {
-		x.log.mask(cred)
 	}
 	return nil
 }
@@ -732,6 +740,11 @@ func (x *execution) runSteps(ctx context.Context) error {
 		}
 		if run.DeployOnly && st.Kind() != "deploy" {
 			x.stepSkip(idx, "redeploy: só os passos de deploy")
+			continue
+		}
+		if st.Kind() == "deploy" && run.RefType == "pr" {
+			x.stepSkip(idx, "pull request: sem deploy")
+			x.log.Sys("passo %d/%d %s pulado (pull request não faz deploy)", idx, total, st.Name)
 			continue
 		}
 		if !run.DeployOnly && !MatchRef(st.Only, run.Ref) {

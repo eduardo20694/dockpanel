@@ -466,7 +466,16 @@ func (x *execution) build(ctx context.Context, st *Step) (string, error) {
 	if len(refs) == 0 {
 		return "", errors.New("nenhuma tag para a imagem")
 	}
-	if err := x.login(ctx, refs[0]); err != nil {
+	push := b.Push
+	if run.RefType == "pr" {
+		// Its own tag, so a pull request never replaces latest or a release
+		// tag on the host, and nothing leaves for the registry.
+		refs = []string{name + ":" + safeTag(run.Ref) + "-" + shortSHA(run.Commit)}
+		if push {
+			x.log.Sys("pull request: a imagem fica só no host, sem push")
+		}
+		push = false
+	} else if err := x.login(ctx, refs[0]); err != nil {
 		return "", err
 	}
 	args := []string{"build", "-f", dockerfile}
@@ -497,7 +506,7 @@ func (x *execution) build(ctx context.Context, st *Step) (string, error) {
 		return "", err
 	}
 	detail := "imagem " + refs[0]
-	if b.Push {
+	if push {
 		var digest string
 		for _, r := range refs {
 			x.log.Sys("docker push %s", r)

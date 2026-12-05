@@ -1,5 +1,6 @@
 import type { ContainerSummary, ImageSummary, VolumeSummary, NetworkSummary, NetworkInspect, StatFrame } from '../types'
 import { prefGet } from '../lib/prefs'
+import type { CIOverview, CIRun, GitCommit, GitRepo, LogChunk, Pipeline, PipelineInput, RemoteRef, RepoInput, SpecPreview, TreeEntry } from './cicdTypes'
 
 const BASE = '/api'
 
@@ -276,6 +277,48 @@ export const api = {
     create: (body: { title: string; incident: string; finalState: string; session?: string }) =>
       request<{ id: string; markdown: string }>('/reports', { method: 'POST', body: JSON.stringify(body) }),
     pdfUrl: (id: string) => `/api/reports/${id}/pdf`,
+  },
+  cicd: {
+    overview: () => request<CIOverview>('/cicd/overview'),
+    example: () => request<{ yaml: string }>('/cicd/example'),
+    validate: (yaml: string) => request<{ valid: boolean; errors: string[] }>('/cicd/validate', { method: 'POST', body: JSON.stringify({ yaml }) }),
+    repos: () => request<GitRepo[]>('/cicd/repos'),
+    repo: (id: string) => request<GitRepo>(`/cicd/repos/${id}`),
+    createRepo: (body: RepoInput) => request<{ repo: GitRepo; webhookSecret: string }>('/cicd/repos', { method: 'POST', body: JSON.stringify(body) }),
+    updateRepo: (id: string, body: RepoInput) => request<GitRepo>(`/cicd/repos/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
+    deleteRepo: (id: string) => request(`/cicd/repos/${id}`, { method: 'DELETE' }),
+    testRepo: (id: string) => request<{ ok: boolean; error?: string; refs: RemoteRef[] | null }>(`/cicd/repos/${id}/test`, { method: 'POST', body: '{}' }),
+    rotateSecret: (id: string) => request<{ webhookSecret: string }>(`/cicd/repos/${id}/webhook-secret`, { method: 'POST', body: '{}' }),
+    refs: (id: string) => request<RemoteRef[]>(`/cicd/repos/${id}/refs`),
+    commits: (id: string, ref: string, limit = 30, skip = 0) =>
+      request<GitCommit[]>(`/cicd/repos/${id}/commits?${new URLSearchParams({ ref, limit: String(limit), skip: String(skip) })}`),
+    tree: (id: string, ref: string, path: string) =>
+      request<{ commit: string; path: string; entries: TreeEntry[] | null }>(`/cicd/repos/${id}/tree?${new URLSearchParams({ ref, path })}`),
+    file: (id: string, ref: string, path: string) =>
+      request<{ commit: string; path: string; content: string; binary: boolean; truncated: boolean; size: number }>(`/cicd/repos/${id}/file?${new URLSearchParams({ ref, path })}`),
+    compare: (id: string, base: string, head: string) =>
+      request<{ commits: GitCommit[] | null; stat: string }>(`/cicd/repos/${id}/compare?${new URLSearchParams({ base, head })}`),
+    pipelines: () => request<Pipeline[]>('/cicd/pipelines'),
+    pipeline: (id: string) => request<Pipeline>(`/cicd/pipelines/${id}`),
+    createPipeline: (body: PipelineInput) => request<Pipeline>('/cicd/pipelines', { method: 'POST', body: JSON.stringify(body) }),
+    updatePipeline: (id: string, body: PipelineInput) => request<Pipeline>(`/cicd/pipelines/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
+    deletePipeline: (id: string) => request(`/cicd/pipelines/${id}`, { method: 'DELETE' }),
+    run: (id: string, body: { ref?: string; refType?: string; commit?: string } = {}) =>
+      request<CIRun>(`/cicd/pipelines/${id}/run`, { method: 'POST', body: JSON.stringify(body) }),
+    spec: (id: string, ref = '') => request<SpecPreview>(`/cicd/pipelines/${id}/spec${ref ? `?ref=${encodeURIComponent(ref)}` : ''}`),
+    runs: (opts: { pipeline?: string; status?: string; limit?: number } = {}) => {
+      const q = new URLSearchParams()
+      if (opts.pipeline) q.set('pipeline', opts.pipeline)
+      if (opts.status) q.set('status', opts.status)
+      if (opts.limit) q.set('limit', String(opts.limit))
+      return request<CIRun[]>(`/cicd/runs?${q}`)
+    },
+    runById: (id: string) => request<CIRun>(`/cicd/runs/${id}`),
+    log: (id: string, offset = 0) => request<LogChunk>(`/cicd/runs/${id}/log?offset=${offset}`),
+    cancel: (id: string) => request<CIRun>(`/cicd/runs/${id}/cancel`, { method: 'POST', body: '{}' }),
+    approve: (id: string) => request<CIRun>(`/cicd/runs/${id}/approve`, { method: 'POST', body: '{}' }),
+    retry: (id: string) => request<CIRun>(`/cicd/runs/${id}/retry`, { method: 'POST', body: '{}' }),
+    redeploy: (id: string) => request<CIRun>(`/cicd/runs/${id}/redeploy`, { method: 'POST', body: '{}' }),
   },
 }
 

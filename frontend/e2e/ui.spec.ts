@@ -6,6 +6,7 @@ const shots = process.env.SCREENSHOT_DIR || path.join('test-results', 'screensho
 
 async function mockApi(page: Page, opts?: { anonymous?: boolean }) {
   let gitEnabled = true
+  let ciApproved = false
   const gitStatus = () => ({
     enabled: gitEnabled,
     pollSeconds: 300,
@@ -164,6 +165,73 @@ async function mockApi(page: Page, opts?: { anonymous?: boolean }) {
     if (p === '/api/reports' && method === 'POST') {
       return json({ id: 'r1', markdown: '# Relatório de atendimento\n\n**Dockpilot**\n\ncrash loop' })
     }
+    if (p.startsWith('/api/cicd/')) {
+      const t = (min: number) => new Date(Date.now() - min * 60_000).toISOString()
+      const steps = (live: boolean) => [
+        { name: 'checkout', kind: 'checkout', status: 'success', startedAt: t(3), finishedAt: t(2.9) },
+        { name: 'testes', kind: 'run', status: 'success', startedAt: t(2.9), finishedAt: t(2), exitCode: 0 },
+        { name: 'imagem', kind: 'build', status: 'success', startedAt: t(2), finishedAt: t(1), detail: 'ghcr.io/acme/loja:9f1c2ab' },
+        { name: 'produção', kind: 'deploy', status: live ? 'running' : 'pending', startedAt: live ? t(0.5) : undefined },
+      ]
+      const run = (status: string, extra: Record<string, unknown> = {}) => ({
+        id: 'run_1', number: 12, pipelineId: 'pipe_1', pipelineName: 'loja-web', repoId: 'repo_1', ref: 'main', refType: 'branch',
+        commit: '9f1c2ab7d0e4c8b1a2f3e4d5c6b7a8f9e0d1c2b3', commitMessage: 'Checkout com Pix', author: 'Ana Costa', trigger: 'webhook',
+        status, steps: steps(status === 'running'), images: ['ghcr.io/acme/loja:9f1c2ab'], createdAt: t(3), startedAt: t(3), hostId: 'prod', ...extra,
+      })
+      const history = [
+        run('waiting_approval'),
+        { ...run('success'), id: 'run_0', number: 11, commitMessage: 'Corrige frete', commit: 'a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0', durationSeconds: 94, finishedAt: t(40), createdAt: t(42) },
+        { ...run('rolled_back'), id: 'run_x', number: 10, commitMessage: 'Atualiza dependências', durationSeconds: 131, createdAt: t(300), error: 'health check: loja-web reiniciou 3 vezes' },
+      ]
+      const pipeline = {
+        id: 'pipe_1', orgId: 'default', name: 'loja-web', repoId: 'repo_1', enabled: true, hostId: 'prod', branches: ['main', 'release/*'], tags: 'v*',
+        pullRequests: true, pollSeconds: 0, configPath: '.dockpilot.yml', requireApproval: true, autoRollback: true, reportStatus: true, notify: true,
+        secretsFrom: 'ci-loja-web', createdAt: t(9000), updatedAt: t(60), repoName: 'acme/loja', repoUrl: 'https://github.com/acme/loja.git', lastRun: history[0],
+      }
+      const repo = {
+        id: 'repo_1', orgId: 'default', name: 'acme/loja', url: 'https://github.com/acme/loja.git', provider: 'github', defaultBranch: 'main',
+        credentialSet: true, credentialKind: 'token', credentialEncrypted: true, webhookPath: '/api/cicd/webhook/repo_1', webhookSecretSet: true,
+        createdAt: t(9000), updatedAt: t(60), lastFetchAt: t(2),
+      }
+      if (p === '/api/cicd/overview') {
+        return json({ repos: 1, pipelines: 1, running: 0, queued: 0, waitingApproval: 1, runs24h: 9, success24h: 7, failed24h: 1, successRate: 0.875, avgDurationSeconds: 102, deploys24h: 6, recent: history })
+      }
+      if (p === '/api/cicd/pipelines') return json([pipeline])
+      if (p === '/api/cicd/pipelines/pipe_1') return json(pipeline)
+      if (p === '/api/cicd/pipelines/pipe_1/spec') return json({ source: 'repo', path: '.dockpilot.yml', commit: pipeline.lastRun.commit, yaml: 'steps:\n  - name: testes\n    image: node:20-alpine\n    run: npm test\n', errors: [] })
+      if (p === '/api/cicd/runs') return json(history)
+      if (p === '/api/cicd/runs/run_1/approve') {
+        ciApproved = true
+        return json(run('running', { approvedBy: 'ana@org.dev' }))
+      }
+      if (p === '/api/cicd/runs/run_1') return json(ciApproved ? run('running', { approvedBy: 'ana@org.dev' }) : run('waiting_approval'))
+      if (p === '/api/cicd/runs/run_1/log') {
+        const text = [
+          '[14:02:01] ▸ Dockpilot CI/CD · loja-web · execução #12 · gatilho webhook',
+          '[14:02:01] ▸ commit 9f1c2ab · Ana Costa · Checkout com Pix',
+          '[14:02:02] ▸ ━━ passo 2/4 · testes (run) ━━',
+          '> loja@2.3.0 test', ' PASS  src/checkout.test.ts (42 testes)',
+          '[14:02:50] ▸ passo testes ok em 48s',
+          '[14:02:50] ▸ ━━ passo 3/4 · imagem (build) ━━',
+          '#7 naming to ghcr.io/acme/loja:9f1c2ab done',
+          '[14:03:40] ▸ ⏸ aguardando aprovação para o deploy',
+        ].join('\n') + '\n'
+        return json({ text: url.searchParams.get('offset') === '0' ? text : '', offset: 0, next: text.length, size: text.length, done: false, status: 'waiting_approval' })
+      }
+      if (p === '/api/cicd/repos') return json([repo])
+      if (p === '/api/cicd/repos/repo_1/refs') return json([{ name: 'main', type: 'branch', commit: pipeline.lastRun.commit }, { name: 'release/2.3', type: 'branch', commit: 'a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0' }, { name: 'v2.3.0', type: 'tag', commit: 'a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0' }])
+      if (p === '/api/cicd/repos/repo_1/commits') {
+        return json([
+          { sha: '9f1c2ab7d0e4c8b1a2f3e4d5c6b7a8f9e0d1c2b3', short: '9f1c2ab', author: 'Ana Costa', date: t(5), subject: 'Checkout com Pix' },
+          { sha: 'a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0', short: 'a1b2c3d', author: 'Rui Lima', date: t(90), subject: 'Corrige frete', parents: ['x', 'y'] },
+        ])
+      }
+      if (p === '/api/cicd/repos/repo_1/tree') return json({ commit: pipeline.lastRun.commit, path: '', entries: [{ name: 'src', path: 'src', type: 'dir' }, { name: '.dockpilot.yml', path: '.dockpilot.yml', type: 'file', size: 412 }, { name: 'Dockerfile', path: 'Dockerfile', type: 'file', size: 220 }] })
+      if (p === '/api/cicd/repos/repo_1/file') return json({ commit: pipeline.lastRun.commit, path: '.dockpilot.yml', content: 'steps:\n  - name: testes\n', binary: false, truncated: false, size: 412 })
+      if (p === '/api/cicd/example') return json({ yaml: 'steps:\n  - name: testes\n    image: node:20-alpine\n    run: npm test\n' })
+      if (p === '/api/cicd/validate') return json({ valid: true, errors: [] })
+      return json({})
+    }
     return json({})
   })
 }
@@ -210,6 +278,10 @@ const tour: [string, string, string][] = [
   ['/notificacoes', 'Notificações', 'notify'],
   ['/editor', 'Editor', 'editor'],
   ['/arquivos', 'Arquivos', 'files'],
+  ['/cicd', 'CI/CD', 'cicd'],
+  ['/cicd/runs/run_1', 'loja-web #12', 'cicd-run'],
+  ['/cicd/pipelines/pipe_1', 'loja-web', 'cicd-pipeline'],
+  ['/git', 'Repositórios', 'git'],
 ]
 
 test('login e entrada', async ({ page }) => {
@@ -261,6 +333,25 @@ test('telas principais nos dois temas', async ({ page }) => {
   await page.goto('/chaves')
   await page.getByRole('button', { name: 'Gerar chave' }).click()
   await expect(page.getByText('dp_live_secret_once')).toBeVisible()
+
+  await page.goto('/cicd/runs/run_1')
+  await expect(page.getByText('passo testes ok em 48s')).toBeVisible()
+  await page.getByRole('button', { name: 'Aprovar deploy' }).click()
+  await expect(page.getByText('rodando').first()).toBeVisible()
+  await page.goto('/cicd/pipelines/pipe_1')
+  await page.getByRole('tab', { name: 'Passos' }).click()
+  await page.getByRole('button', { name: 'Usar exemplo' }).click()
+  await page.getByRole('button', { name: 'Validar' }).click()
+  await expect(page.getByText('YAML válido.')).toBeVisible()
+  await page.goto('/git')
+  await page.getByRole('tab', { name: 'Arquivos' }).click()
+  await page.getByRole('button', { name: /\.dockpilot\.yml/ }).click()
+  await expect(page.locator('pre').filter({ hasText: 'name: testes' })).toBeVisible()
+  await page.getByRole('button', { name: 'Conectar repositório' }).click()
+  await expect(page.getByRole('dialog', { name: 'Conectar repositório' })).toBeVisible()
+  await page.getByLabel('URL do repositório').fill('git@github.com:acme/api.git')
+  await expect(page.getByLabel('Chave SSH privada (deploy key)')).toBeVisible()
+  await shot(page, 'git-connect')
 
   await page.goto('/gitops')
   await page.getByRole('button', { name: 'Desativar GitOps' }).click()

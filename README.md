@@ -61,6 +61,8 @@ Não reimplementamos Edge nem o catálogo inteiro de ~380 rotas do Portainer, e 
 | Log Center | Busca, incidentes, retenção em `/api/logs/incidents/retention` |
 | Organização | Pessoas, times, SSO, custo, auditoria |
 | Deploy | `docker compose` e drift |
+| CI/CD | Pipelines por push, tag ou pull request: testes em contêiner, build da imagem, deploy em compose ou Swarm com health check e rollback |
+| Repositórios | Git conectado (GitHub, GitLab, Gitea ou qualquer remoto): branches, commits, arquivos, comparação e webhook |
 | MCP | As mesmas capacidades para Cursor, Claude e outros clientes stdio |
 
 ## Arquitetura
@@ -89,7 +91,7 @@ DOCKERPILOT_JWT_SECRET=<segredo-com-32-ou-mais>
 DOCKERPILOT_HOSTS=[{"id":"local","label":"Docker","dockerHost":""}]
 ```
 
-Opcionais: `DOCKERPILOT_READONLY=1`, `DOCKERPILOT_OIDC_ISSUER`, `DOCKERPILOT_OIDC_CLIENT_ID`, `DOCKERPILOT_OIDC_HMAC_SECRET`, `DOCKERPILOT_OIDC_ADMIN_GROUP`, `DOCKERPILOT_CPU_USD_HOUR`, `DOCKERPILOT_MEM_GB_USD_HOUR`, `DOCKERPILOT_DATA_DIR`, `DOCKERPILOT_COMPOSE_PATH`, `DOCKERPILOT_LOG_RETENTION_DAYS`.
+Opcionais: `DOCKERPILOT_SECRETS_KEY` (cofre e credenciais de git), `DOCKERPILOT_PUBLIC_URL`, `DOCKERPILOT_CI_WORKERS`, `DOCKERPILOT_READONLY=1`, `DOCKERPILOT_OIDC_ISSUER`, `DOCKERPILOT_OIDC_CLIENT_ID`, `DOCKERPILOT_OIDC_HMAC_SECRET`, `DOCKERPILOT_OIDC_ADMIN_GROUP`, `DOCKERPILOT_CPU_USD_HOUR`, `DOCKERPILOT_MEM_GB_USD_HOUR`, `DOCKERPILOT_DATA_DIR`, `DOCKERPILOT_COMPOSE_PATH`, `DOCKERPILOT_LOG_RETENTION_DAYS`.
 
 Papéis: `admin` administra pessoas e times; `operator` opera containers e stacks; `auditor` só lê, inclusive a trilha; `viewer` lê e não vê a trilha.
 
@@ -125,6 +127,62 @@ Ferramentas novas em relação ao painel antigo: `list_environments`, `list_user
 ## Descoberta do ambiente
 
 Com `kind` vazio ou `auto` em `DOCKERPILOT_HOSTS`, o Dockpilot lê o daemon. Sem Swarm, a experiência é Docker ou Podman (pelo socket `podman.sock` ou pelo nome que o daemon anuncia). Com Swarm ativo, um manager abre a gestão; um worker mostra o motivo e esconde essa gestão. `kind` (`docker`, `swarm`, `podman`) continua valendo quando a detecção não basta. Uma entrada antiga com `kind: kubernetes` é ignorada com um aviso no log. O seletor mostra tipo, papel, status e o motivo. `list_environments` devolve o mesmo.
+
+## CI/CD com git
+
+O Dockpilot leva o código do repositório até o Docker ou o Swarm, sem outro servidor de CI.
+
+**Repositórios** (`/git`). HTTPS com token ou SSH com deploy key. A credencial e o segredo do webhook ficam cifrados com `DOCKERPILOT_SECRETS_KEY` e nunca voltam pela API. O segredo aparece uma vez, ao conectar ou ao gerar outro. Pela tela dá para testar a conexão e navegar por branches, tags, commits, arquivos e comparar duas refs.
+
+**Pipelines** (`/cicd`). Cada pipeline aponta para um repositório e um host Docker e escolhe o que dispara uma execução:
+
+| Gatilho | Como |
+|---|---|
+| Push | Webhook assinado em `/api/cicd/webhook/<repo>` (GitHub, GitLab, Gitea) ou polling (`pollSeconds`, mínimo 30) |
+| Tag | Glob em `tags`, por exemplo `v*` |
+| Pull request | `pullRequests: true`: testa o PR que aponta para as branches do pipeline. Código de PR não vê o cofre, não faz push nem deploy, e a imagem ganha a tag `pr-<n>-<commit>` |
+| Manual | Botão Executar, API ou a ferramenta MCP `cicd_run` |
+
+Os passos vêm do `.dockpilot.yml` do repositório, lido no commit da execução. Sem o arquivo, valem os passos salvos no painel.
+
+```yaml
+env:
+  NODE_ENV: test
+steps:
+  - name: testes
+    image: node:20-alpine
+    run: npm ci && npm test
+    artifacts: [dist]            # volta para o workspace dos passos seguintes
+  - name: imagem
+    build:
+      image: ghcr.io/acme/api
+      tags: ["{{short}}", latest]
+      push: true
+  - name: produção
+    only: [main]                 # globs de branch ou tag
+    deploy:
+      type: compose              # compose | stack | service
+      file: docker-compose.yml
+      project: api
+      healthTimeout: 2m          # segundos (120) ou duração (2m)
+```
+
+Os passos `run` rodam em contêineres com o workspace em `/workspace`. Variáveis disponíveis: `CI`, `DOCKPILOT_COMMIT`, `DOCKPILOT_COMMIT_SHORT`, `DOCKPILOT_REF`, `DOCKPILOT_REF_TYPE`, `DOCKPILOT_TAG`, `DOCKPILOT_RUN`, `DOCKPILOT_RUN_ID`, `DOCKPILOT_PIPELINE`, `DOCKPILOT_REPO`, `DOCKPILOT_PR` e `DOCKPILOT_IMAGE` (a última imagem construída). Nas strings valem `{{sha}}`, `{{short}}`, `{{ref}}`, `{{branch}}`, `{{tag}}`, `{{run}}`, `{{pipeline}}` e `{{image}}`.
+
+Segredos do cofre no grupo do pipeline (`secretsFrom`, padrão `ci-<nome>`) viram variáveis de ambiente e são mascarados no log. `REGISTRY_USERNAME`, `REGISTRY_PASSWORD` e `REGISTRY_SERVER` fazem o login no registry para o push e para o deploy no Swarm.
+
+O deploy confere a saúde depois de subir. No compose, os contêineres precisam ficar de pé (e saudáveis, se houver healthcheck) sem reiniciar. No Swarm, o rolling update precisa convergir. Se não ficar saudável, o Dockpilot volta para a versão anterior e marca a execução como revertida. Com `requireApproval`, os testes e o build rodam e o deploy espera uma aprovação de até 24 horas. Quem disparou não aprova o próprio deploy, a não ser um admin. O resultado vai para o commit (GitHub, GitLab, Gitea), para os canais de notificação e para a auditoria.
+
+Variáveis:
+
+| Variável | Para quê |
+|---|---|
+| `DOCKERPILOT_CI_WORKERS` | Execuções em paralelo (padrão 2). Um pipeline nunca roda duas ao mesmo tempo |
+| `DOCKERPILOT_PUBLIC_URL` | Endereço do painel, usado no link do status do commit |
+| `DOCKERPILOT_CI_EXECUTOR=1` | Faz o `dockerpilot-mcp` também executar a fila quando roda sem o painel |
+| `DOCKERPILOT_CI_ALLOW_FILE=1` | Aceita repositórios `file://` (testes e espelhos locais) |
+
+Ferramentas MCP: `cicd_overview`, `cicd_pipelines`, `cicd_runs`, `cicd_run_status`, `cicd_run`, `cicd_cancel`, `cicd_approve`, `cicd_retry`, `cicd_redeploy`, `cicd_validate`, `cicd_pipeline_save`, `git_repos`, `git_repo_add`, `git_refs`, `git_commits`, `git_tree`, `git_file` e `git_compare`. Chaves de convidado e chaves com escopo de stack ou host não usam CI/CD.
 
 ## GitOps, cofre e atendimento
 

@@ -412,3 +412,18 @@ func TestReapStaleRun(t *testing.T) {
 		t.Fatal(string(raw))
 	}
 }
+
+func TestHealthTimeoutAcceptsSecondsAndDurations(t *testing.T) {
+	for in, want := range map[string]Seconds{"60": 60, "20s": 20, "2m": 120, "1m30s": 90} {
+		sp, err := ParseSpec([]byte("steps:\n  - name: d\n    deploy: {type: compose, healthTimeout: " + in + "}\n"))
+		if err != nil {
+			t.Fatalf("%s: %v", in, err)
+		}
+		if got := sp.Steps[0].Deploy.HealthTimeout; got != want {
+			t.Errorf("%s: %d, quer %d", in, got, want)
+		}
+	}
+	if _, err := ParseSpec([]byte("steps:\n  - name: d\n    deploy: {type: compose, healthTimeout: logo}\n")); err == nil {
+		t.Fatal("aceitou healthTimeout inválido")
+	}
+}

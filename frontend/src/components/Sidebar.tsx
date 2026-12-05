@@ -33,6 +33,8 @@ const groups = [
       { to: '/deploy', label: 'Deploy', icon: RocketIcon },
       { to: '/settings', label: 'Organização', icon: ShieldIcon },
       { to: '/chaves', label: 'Chaves', icon: ShieldIcon },
+      { to: '/cicd', label: 'CI/CD', icon: RocketIcon },
+      { to: '/git', label: 'Repositórios', icon: StackIcon },
       { to: '/gitops', label: 'GitOps', icon: StackIcon },
       { to: '/segredos', label: 'Segredos', icon: ShieldIcon },
       { to: '/atualizacoes', label: 'Atualizações', icon: ImageIcon },

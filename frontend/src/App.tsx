@@ -39,6 +39,10 @@ import Observe from './pages/Observe'
 import Notify from './pages/Notify'
 import Editor from './pages/Editor'
 import Files from './pages/Files'
+import CICD from './pages/CICD'
+import CIRunPage from './pages/CIRun'
+import PipelineEditor from './pages/PipelineEditor'
+import GitRepos from './pages/GitRepos'
 import { CommandPaletteProvider } from './components/CommandPalette'
 
 const queryClient = new QueryClient({
@@ -97,6 +101,10 @@ function AppRoutes() {
         <Route path="/settings" element={<Settings />} />
         <Route path="/chaves" element={<APIKeys />} />
         <Route path="/gitops" element={<GitOps />} />
+        <Route path="/cicd" element={<CICD />} />
+        <Route path="/cicd/runs/:id" element={<CIRunPage />} />
+        <Route path="/cicd/pipelines/:id" element={<PipelineEditor />} />
+        <Route path="/git" element={<GitRepos />} />
         <Route path="/segredos" element={<Secrets />} />
         <Route path="/atualizacoes" element={<Updates />} />
         <Route path="/acesso" element={<Access />} />

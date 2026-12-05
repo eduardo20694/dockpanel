@@ -23,11 +23,12 @@ RUN npm run build
 
 FROM nginx:1.27-alpine
 # docker-cli + docker-cli-compose: deploy de compose e stacks pelo socket
-# montado, em qualquer arquitetura (amd64, arm64).
+# montado, em qualquer arquitetura (amd64, arm64). docker-cli-buildx: build
+# de imagens do CI/CD com BuildKit. git + openssh-client: repositórios.
 # Trivy vem do repositório do Alpine. Se o pacote faltar, o scan usa a
 # imagem aquasec/trivy pelo Docker, sem nada a fazer aqui.
 ENV TZ=America/Sao_Paulo
-RUN apk add --no-cache ca-certificates docker-cli docker-cli-compose git openssh-client tzdata \
+RUN apk add --no-cache ca-certificates docker-cli docker-cli-buildx docker-cli-compose git openssh-client tzdata \
  && (apk add --no-cache trivy || echo "trivy indisponível no apk: o scan usará a imagem aquasec/trivy") \
  && ln -snf /usr/share/zoneinfo/$TZ /etc/localtime \
  && echo $TZ > /etc/timezone

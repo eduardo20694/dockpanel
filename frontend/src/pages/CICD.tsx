@@ -1,0 +1,174 @@
+import { useState } from 'react'
+import { Link, useNavigate } from 'react-router-dom'
+import { api } from '../api/client'
+import type { CIOverview, Pipeline } from '../api/cicdTypes'
+import { PageShell, PageInner, PageHeader, Card, Btn, Section, Modal, Field, MetricCard, EmptyState } from '../components/ui'
+import { RunsTable, StatusGlyph } from '../components/cicd'
+import { usePoll } from '../lib/usePoll'
+import { ago, duration, refLabel, runStatusLabel } from '../lib/cicd'
+
+const emptyOverview: CIOverview = {
+  repos: 0, pipelines: 0, running: 0, queued: 0, waitingApproval: 0, runs24h: 0,
+  success24h: 0, failed24h: 0, successRate: 0, avgDurationSeconds: 0, deploys24h: 0, recent: [],
+}
+
+export default function CICD() {
+  const [ov, setOv] = useState<CIOverview>(emptyOverview)
+  const [pipes, setPipes] = useState<Pipeline[]>([])
+  const [error, setError] = useState('')
+  const [loaded, setLoaded] = useState(false)
+  const [runFor, setRunFor] = useState<Pipeline | null>(null)
+
+  usePoll(() => {
+    Promise.all([api.cicd.overview(), api.cicd.pipelines()])
+      .then(([o, p]) => {
+        setOv(o)
+        setPipes(p || [])
+        setError('')
+      })
+      .catch((e: Error) => setError(e.message))
+      .finally(() => setLoaded(true))
+  }, [], 4000)
+
+  const live = ov.running + ov.queued + ov.waitingApproval
+  const rate = ov.runs24h ? `${Math.round(ov.successRate * 100)}%` : '—'
+
+  return (
+    <PageShell>
+      <PageInner wide>
+        <PageHeader
+          large
+          eyebrow="Entrega contínua"
+          title="CI/CD"
+          description="Do push ao deploy: testes em contêiner, build da imagem e deploy em Docker ou Swarm, com health check e rollback automático."
+          badge={live > 0 ? <span className="pill pill-live"><span className="pill-dot" />{live} ativa{live > 1 ? 's' : ''}</span> : undefined}
+          action={
+            <div className="flex flex-wrap gap-2">
+              <Link to="/git" className="btn-outline">Repositórios</Link>
+              <Link to="/cicd/pipelines/novo" className="btn-primary">Novo pipeline</Link>
+            </div>
+          }
+        />
+        {error && <div className="alert-danger mb-6">{error}</div>}
+
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-10">
+          <MetricCard label="Execuções 24h" value={ov.runs24h} sub={`${ov.success24h} ok · ${ov.failed24h} com falha`} tone="brand" />
+          <MetricCard label="Taxa de sucesso" value={rate} tone={ov.runs24h && ov.successRate < 0.8 ? 'warning' : 'success'} sub="últimas 24 horas" />
+          <MetricCard label="Duração média" value={duration(ov.avgDurationSeconds)} sub="execuções concluídas" />
+          <MetricCard label="Deploys 24h" value={ov.deploys24h} sub={`${ov.running} rodando · ${ov.queued} na fila`} tone={ov.waitingApproval ? 'warning' : 'default'} />
+        </div>
+
+        {ov.waitingApproval > 0 && (
+          <div className="alert-warning mb-8">
+            <span><strong>{ov.waitingApproval}</strong> execução(ões) aguardando aprovação para o deploy.</span>
+          </div>
+        )}
+
+        <Section title="Pipelines" action={<span className="text-xs text-text-faint">{pipes.length} no total · {ov.repos} repositório(s)</span>}>
+          {loaded && pipes.length === 0 ? (
+            <EmptyState
+              title="Nenhum pipeline ainda"
+              description="Conecte um repositório git e crie um pipeline. Cada push, tag ou pull request pode testar, gerar a imagem e fazer o deploy."
+              action={<Link to={ov.repos ? '/cicd/pipelines/novo' : '/git'} className="btn-primary">{ov.repos ? 'Criar pipeline' : 'Conectar repositório'}</Link>}
+            />
+          ) : (
+            <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-4">
+              {pipes.map((p) => (
+                <PipelineCard key={p.id} p={p} onRun={() => setRunFor(p)} />
+              ))}
+            </div>
+          )}
+        </Section>
+
+        <Section title="Execuções recentes">
+          <Card className="overflow-hidden">
+            <RunsTable runs={ov.recent || []} />
+          </Card>
+        </Section>
+      </PageInner>
+      {runFor && <RunDialog pipeline={runFor} onClose={() => setRunFor(null)} />}
+    </PageShell>
+  )
+}
+
+function PipelineCard({ p, onRun }: { p: Pipeline; onRun: () => void }) {
+  const last = p.lastRun
+  return (
+    <Card hover className="p-5 flex flex-col gap-4">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <Link to={`/cicd/pipelines/${p.id}`} className="font-display text-[15px] font-semibold tracking-tight text-text hover:underline underline-offset-4">
+            {p.name}
+          </Link>
+          <div className="text-xs text-text-faint truncate mt-0.5 font-mono">{p.repoName || p.repoUrl}</div>
+        </div>
+        {!p.enabled ? <span className="pill pill-idle">pausado</span> : last ? <StatusGlyph status={last.status} /> : <span className="pill pill-idle">novo</span>}
+      </div>
+      <div className="flex flex-wrap gap-1.5">
+        {(p.branches || []).slice(0, 3).map((b) => <span key={b} className="ref-chip">{b}</span>)}
+        {p.tags && <span className="ref-chip">tags {p.tags}</span>}
+        {p.pullRequests && <span className="ref-chip">PRs</span>}
+        {p.hostId && <span className="ref-chip ref-chip-host">→ {p.hostId}</span>}
+        {p.requireApproval && <span className="ref-chip">aprovação</span>}
+      </div>
+      <div className="mt-auto flex items-center justify-between gap-3 pt-3 border-t border-border-subtle">
+        {last ? (
+          <Link to={`/cicd/runs/${last.id}`} className="min-w-0 text-xs text-text-muted hover:text-text">
+            <span className="font-semibold text-text-secondary">#{last.number}</span> {runStatusLabel[last.status] || last.status} · {refLabel(last)} · {ago(last.createdAt)}
+          </Link>
+        ) : (
+          <span className="text-xs text-text-faint">Ainda não executou</span>
+        )}
+        <Btn label="Executar" size="sm" variant="primary" onClick={onRun} disabled={!p.enabled} />
+      </div>
+    </Card>
+  )
+}
+
+function RunDialog({ pipeline, onClose }: { pipeline: Pipeline; onClose: () => void }) {
+  const navigate = useNavigate()
+  const [ref, setRef] = useState(pipeline.branches?.[0] || 'main')
+  const [refType, setRefType] = useState('branch')
+  const [commit, setCommit] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault()
+    setBusy(true)
+    setError('')
+    try {
+      const run = await api.cicd.run(pipeline.id, { ref, refType, commit: commit.trim() || undefined })
+      navigate(`/cicd/runs/${run.id}`)
+    } catch (err: any) {
+      setError(err.message)
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Modal title={`Executar ${pipeline.name}`} onClose={onClose}>
+      <form onSubmit={submit} className="space-y-4">
+        <div className="grid grid-cols-3 gap-3">
+          <Field label="Tipo">
+            <select className="input" value={refType} onChange={(e) => setRefType(e.target.value)}>
+              <option value="branch">branch</option>
+              <option value="tag">tag</option>
+            </select>
+          </Field>
+          <Field label={refType === 'tag' ? 'Tag' : 'Branch'} className="col-span-2">
+            <input className="input" value={ref} onChange={(e) => setRef(e.target.value)} required />
+          </Field>
+        </div>
+        <Field label="Commit (opcional)" hint="Em branco usa o último commit da ref.">
+          <input className="input" value={commit} onChange={(e) => setCommit(e.target.value)} placeholder="sha completo" />
+        </Field>
+        {error && <div className="alert-danger">{error}</div>}
+        <div className="flex justify-end gap-2 pt-2">
+          <Btn label="Cancelar" variant="ghost" onClick={onClose} />
+          <Btn label={busy ? 'Enfileirando…' : 'Executar agora'} variant="primary" type="submit" disabled={busy} />
+        </div>
+      </form>
+    </Modal>
+  )
+}

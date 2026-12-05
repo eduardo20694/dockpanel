@@ -416,3 +416,78 @@ func TestLiveSwarmStackDeploy(t *testing.T) {
 		t.Fatalf("depois do rollback a stack está em %s\n%s", got, runLogText(svc, run2.ID))
 	}
 }
+
+// A pull request runs untrusted code: no vault, no push, no deploy, and its
+// image never takes a release tag on the host.
+func TestLivePullRequestIsIsolated(t *testing.T) {
+	svc, pool := liveEnv(t)
+	c, _ := pool.Get("local")
+	ctx := context.Background()
+	defer func() {
+		imgs, _ := c.CLI.ImageList(ctx, image.ListOptions{Filters: filters.NewArgs(filters.Arg("reference", "dockpilot-citest/pr"))})
+		for _, im := range imgs {
+			_, _ = c.CLI.ImageRemove(ctx, im.ID, image.RemoveOptions{Force: true, PruneChildren: true})
+		}
+	}()
+	g := newGitRepo(t, map[string]string{
+		"Dockerfile":         "FROM busybox:1.36\nCMD [\"sleep\", \"3600\"]\n",
+		"docker-compose.yml": "services:\n  web:\n    image: ${DOCKPILOT_IMAGE}\n",
+		".dockpilot.yml": "steps:\n  - name: testes\n    image: busybox:1.36\n    run: echo \"segredo=${API_TOKEN:-vazio}\"\n" +
+			"  - name: imagem\n    build: {image: dockpilot-citest/pr, tags: [latest], push: true}\n" +
+			"  - name: deploy\n    deploy: {type: compose, project: dpcitestpr}\n",
+	})
+	g.git(g.work, "checkout", "--quiet", "-b", "feature")
+	head := g.commit("mudança do PR", map[string]string{"README.md": "pr"})
+	g.git(g.work, "push", "--quiet", "origin", "feature")
+
+	repo, _, err := svc.CreateRepo("", "ana", RepoInput{URL: "file://" + g.bare})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := svc.CreatePipeline("", "ana", PipelineInput{Name: "citestpr", RepoID: repo.ID, HostID: ptr("local"), PullRequests: ptr(true)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	vault, err := secrets.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := vault.Put("default", p.SecretsFrom, "API_TOKEN", "env", "", "token-que-o-pr-nao-ve"); err != nil {
+		t.Fatal(err)
+	}
+	svc.Secrets = vault
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	svc.Start(runCtx, StartOptions{Execute: true})
+
+	run, _, err := svc.Enqueue("", Trigger{PipelineID: p.ID, RefType: "pr", PRNumber: 7, Commit: head, Trigger: "webhook"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := waitRun(t, svc, run.ID, 3*time.Minute)
+	text := runLogText(svc, run.ID)
+	if r.Status != StatusSuccess {
+		t.Fatalf("%s %s\n%s", r.Status, r.Error, text)
+	}
+	for _, want := range []string{"segredo=vazio", "os segredos do cofre não entram", "sem push", "pull request não faz deploy"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("log sem %q:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "token-que-o-pr-nao-ve") || strings.Contains(text, "docker push") {
+		t.Fatalf("o PR viu o cofre ou fez push:\n%s", text)
+	}
+	if want := "dockpilot-citest/pr:pr-7-" + shortSHA(head); len(r.Images) != 1 || r.Images[0] != want {
+		t.Fatalf("imagens %v, quer [%s]", r.Images, want)
+	}
+	if r.Steps[len(r.Steps)-1].Status != StepSkipped || len(r.Deploys) != 0 {
+		t.Fatalf("deploy rodou num PR: %+v %+v", r.Steps, r.Deploys)
+	}
+	if _, _, err := c.CLI.ImageInspectWithRaw(ctx, "dockpilot-citest/pr:latest"); err == nil {
+		t.Fatal("o PR marcou a imagem como latest")
+	}
+	list, _ := c.CLI.ContainerList(ctx, container.ListOptions{All: true, Filters: filters.NewArgs(filters.Arg("label", "com.docker.compose.project=dpcitestpr"))})
+	if len(list) != 0 {
+		t.Fatalf("%d container(s) do PR no host", len(list))
+	}
+}
