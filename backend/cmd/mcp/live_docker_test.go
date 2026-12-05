@@ -2,7 +2,10 @@ package main
 
 import (
 	"context"
+	"errors"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -17,10 +20,12 @@ func TestLiveDockerTools(t *testing.T) {
 		t.Skip("sem docker")
 	}
 	dir := t.TempDir()
+	composeDir := t.TempDir()
+	seedLiveDocker(t, composeDir)
 	t.Setenv("DOCKERPILOT_DATA_DIR", dir)
 	t.Setenv("DOCKERPILOT_HOSTS", "")
 	t.Setenv("DOCKERPILOT_READONLY", "")
-	t.Setenv("DOCKERPILOT_COMPOSE_PATH", "/tmp/dp-compose")
+	t.Setenv("DOCKERPILOT_COMPOSE_PATH", composeDir)
 	pool, err := dockerclient.NewPoolFromEnv()
 	if err != nil {
 		t.Fatal(err)
@@ -74,9 +79,9 @@ func TestLiveDockerTools(t *testing.T) {
 		{"list_users", nil, ""},
 		{"list_teams", nil, ""},
 		{"list_audit", nil, ""},
-		{"check_compose_drift", map[string]any{"project_path": "/tmp/dp-compose"}, ""},
-		{"deep_compose_drift", map[string]any{"project_path": "/tmp/dp-compose"}, ""},
-		{"deploy_compose", map[string]any{"project_path": "/tmp/dp-compose", "action": "ps"}, ""},
+		{"check_compose_drift", map[string]any{"project_path": composeDir}, ""},
+		{"deep_compose_drift", map[string]any{"project_path": composeDir}, ""},
+		{"deploy_compose", map[string]any{"project_path": composeDir, "action": "ps"}, ""},
 		{"scan_image_vulnerabilities", map[string]any{"image": "busybox:1.36"}, ""},
 		{"backup_volume", map[string]any{"volume": "dp-data"}, "backup"},
 		{"container_action", map[string]any{"container": "dp-sleep", "action": "restart"}, "ok"},
@@ -107,4 +112,42 @@ func TestLiveDockerTools(t *testing.T) {
 	if failed > 0 {
 		t.Fatalf("%d tools falharam", failed)
 	}
+}
+
+// seedLiveDocker cria o volume, os containers e o compose que as tools ao vivo leem.
+// O runner de CI tem Docker, mas não traz esses objetos prontos.
+func seedLiveDocker(t *testing.T, composeDir string) {
+	t.Helper()
+	if _, err := exec.LookPath("docker"); err != nil {
+		t.Fatal("docker no PATH é necessário para o teste ao vivo")
+	}
+	if err := exec.Command("docker", "image", "inspect", "busybox:1.36").Run(); err != nil {
+		out, pullErr := exec.Command("docker", "pull", "busybox:1.36").CombinedOutput()
+		if pullErr != nil {
+			t.Fatalf("pull busybox:1.36: %v\n%s", pullErr, out)
+		}
+	}
+	_ = exec.Command("docker", "rm", "-f", "dp-sleep", "dp-exit").Run()
+	_ = exec.Command("docker", "volume", "rm", "dp-data").Run()
+	if out, err := exec.Command("docker", "volume", "create", "dp-data").CombinedOutput(); err != nil {
+		t.Fatalf("volume: %v\n%s", err, out)
+	}
+	if out, err := exec.Command("docker", "run", "-d", "--name", "dp-sleep", "-v", "dp-data:/data", "busybox:1.36", "sleep", "3600").CombinedOutput(); err != nil {
+		t.Fatalf("dp-sleep: %v\n%s", err, out)
+	}
+	out, err := exec.Command("docker", "run", "--name", "dp-exit", "busybox:1.36", "false").CombinedOutput()
+	if err != nil {
+		var exitErr *exec.ExitError
+		if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 {
+			t.Fatalf("dp-exit: %v\n%s", err, out)
+		}
+	}
+	body := []byte("services:\n  nap:\n    image: busybox:1.36\n    command: [\"sleep\", \"30\"]\n")
+	if err := os.WriteFile(filepath.Join(composeDir, "docker-compose.yml"), body, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = exec.Command("docker", "rm", "-f", "dp-sleep", "dp-exit").Run()
+		_ = exec.Command("docker", "volume", "rm", "dp-data").Run()
+	})
 }
