@@ -37,14 +37,14 @@ export default function TopBar() {
             <BrandMark size={30} />
           </span>
           <nav className="crumb hidden sm:flex" aria-label="Você está em">
-            {found && <span className="hidden sm:inline text-text-faint">{found.group.label}</span>}
+            {found && <span className="hidden sm:inline text-text-faint whitespace-nowrap">{found.group.label}</span>}
             {found && <span className="hidden sm:inline text-text-faint/60">/</span>}
-            <span className="font-semibold text-text truncate">{found?.item.label || 'Dockpilot'}</span>
+            <span className="font-semibold text-text truncate whitespace-nowrap">{found?.item.label || 'Dockpilot'}</span>
           </nav>
         </div>
         <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
           {DEMO && (
-            <span className="pill pill-live hidden sm:inline-flex" title="Dados de exemplo: nada aqui fala com um Docker de verdade">
+            <span className="pill pill-live hidden xl:inline-flex" title="Dados de exemplo: nada aqui fala com um Docker de verdade">
               <span className="pill-dot" />
               Demonstração
             </span>
@@ -52,7 +52,7 @@ export default function TopBar() {
           <button type="button" className="icon-btn md:hidden" onClick={palette.open} aria-label="Buscar">
             <IconSearch size={17} />
           </button>
-          <button type="button" className="hidden md:inline-flex nav-search !w-56" onClick={palette.open}>
+          <button type="button" className="hidden md:inline-flex nav-search !w-44 xl:!w-56" onClick={palette.open}>
             <IconSearch size={15} />
             <span className="flex-1 text-left">Buscar</span>
             <span className="kbd">⌘K</span>

@@ -1,14 +1,5 @@
 import { useEffect, useState } from 'react'
-import {
-  ResponsiveContainer,
-  LineChart,
-  Line,
-  XAxis,
-  YAxis,
-  Tooltip,
-  CartesianGrid,
-  Legend,
-} from 'recharts'
+import LineChart from '../components/LineChart'
 import { api } from '../api/client'
 import { useHost } from '../context/HostContext'
 import { LoadingState } from '../components/BackendState'
@@ -73,29 +64,19 @@ export default function Metrics() {
           <LoadingState label="Carregando séries…" />
         ) : (
           <Section title="CPU / RAM agregados">
-            <Card className="p-4 h-[360px]">
+            <Card className="p-4 sm:p-5">
               {data.length === 0 ? (
                 <p className="text-sm text-text-muted p-4">Sem amostras ainda — o coletor grava a cada 30s.</p>
               ) : (
-                <ResponsiveContainer width="100%" height="100%">
-                  <LineChart data={data}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="var(--c-border)" vertical={false} />
-                    <XAxis dataKey="t" tick={{ fontSize: 10 }} stroke="var(--c-text-faint)" tickLine={false} />
-                    <YAxis tick={{ fontSize: 10 }} stroke="var(--c-text-faint)" unit="%" tickLine={false} axisLine={false} />
-                    <Tooltip
-                      contentStyle={{
-                        background: 'var(--c-elevated)',
-                        border: '1px solid var(--c-border)',
-                        borderRadius: 12,
-                        fontSize: 12,
-                        color: 'var(--c-text)',
-                      }}
-                    />
-                    <Legend wrapperStyle={{ fontSize: 12 }} />
-                    <Line type="monotone" dataKey="cpu" name="CPU %" stroke="var(--c-sparkline-default)" dot={false} strokeWidth={2} />
-                    <Line type="monotone" dataKey="mem" name="RAM %" stroke="#38bdf8" dot={false} strokeWidth={2} />
-                  </LineChart>
-                </ResponsiveContainer>
+                <LineChart
+                  data={data}
+                  xKey="t"
+                  unit="%"
+                  series={[
+                    { key: 'cpu', name: 'CPU', color: 'var(--c-sparkline-default)' },
+                    { key: 'mem', name: 'RAM', color: '#38bdf8' },
+                  ]}
+                />
               )}
             </Card>
           </Section>

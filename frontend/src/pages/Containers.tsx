@@ -1,16 +1,18 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api } from '../api/client'
 import type { ContainerSummary, StatFrame } from '../types'
 import StatusDot from '../components/StatusDot'
 import ContainerLogs from '../components/ContainerLogs'
-import ContainerTerminal from '../components/ContainerTerminal'
 import ContainerActionsMenu from '../components/ContainerActionsMenu'
 import { useHost } from '../context/HostContext'
 import { BackendError, LoadingState } from '../components/BackendState'
 import { PageShell, PageInner, PageHeader, DataTableWrap } from '../components/ui'
 import { formatBytes, formatContainerPorts } from '../lib/format'
 import { usePoll } from '../lib/usePoll'
+
+// xterm is heavy: it only loads when someone opens a terminal.
+const ContainerTerminal = lazy(() => import('../components/ContainerTerminal'))
 
 function statsMap(frames: StatFrame[]): Record<string, StatFrame> {
   const map: Record<string, StatFrame> = {}
@@ -163,12 +165,14 @@ export default function Containers() {
         </DataTableWrap>
 
         {openTerminalFor && (
-          <ContainerTerminal
-            containerId={openTerminalFor}
-            containerName={containers.find((c) => c.id === openTerminalFor)?.name || ''}
-            wsUrl={api.containers.terminalWsUrl(openTerminalFor)}
-            onClose={() => setOpenTerminalFor(null)}
-          />
+          <Suspense fallback={null}>
+            <ContainerTerminal
+              containerId={openTerminalFor}
+              containerName={containers.find((c) => c.id === openTerminalFor)?.name || ''}
+              wsUrl={api.containers.terminalWsUrl(openTerminalFor)}
+              onClose={() => setOpenTerminalFor(null)}
+            />
+          </Suspense>
         )}
         {openLogsFor && (
           <ContainerLogs
