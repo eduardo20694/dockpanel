@@ -39,7 +39,7 @@ export default function HostSwitcher() {
     <div className="host-pill" data-testid="ambiente" title={detail}>
       <span className={`status-dot status-dot-${status === 'offline' ? 'offline' : status === 'attention' ? 'attention' : 'online'}`} />
       <select
-        className="max-w-[148px] sm:max-w-[260px] truncate"
+        className="max-w-[170px] sm:max-w-[260px] truncate"
         value={hostId}
         onChange={(e) => setHostId(e.target.value)}
         aria-label="Ambiente"

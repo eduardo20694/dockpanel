@@ -7,6 +7,7 @@ import HostSwitcher from './HostSwitcher'
 import { useCommandPalette } from './CommandPalette'
 import { findNav } from '../lib/nav'
 import { IconAlert, IconMenu, IconSearch } from './icons'
+import { BrandMark } from './Sidebar'
 
 export default function TopBar() {
   const location = useLocation()
@@ -32,7 +33,10 @@ export default function TopBar() {
           >
             <IconMenu size={18} />
           </button>
-          <nav className="crumb" aria-label="Você está em">
+          <span className="sm:hidden" aria-hidden>
+            <BrandMark size={30} />
+          </span>
+          <nav className="crumb hidden sm:flex" aria-label="Você está em">
             {found && <span className="hidden sm:inline text-text-faint">{found.group.label}</span>}
             {found && <span className="hidden sm:inline text-text-faint/60">/</span>}
             <span className="font-semibold text-text truncate">{found?.item.label || 'Dockpilot'}</span>

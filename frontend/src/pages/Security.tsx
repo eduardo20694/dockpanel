@@ -52,7 +52,7 @@ export default function Security() {
           }
         />
 
-        <div className="grid grid-cols-4 gap-4 mb-8">
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
           <MetricCard label="Security Score" value={rep?.securityScore ?? '—'} tone="brand" />
           <MetricCard label="Critical" value={rep?.criticalCount ?? 0} tone="danger" />
           <MetricCard label="Warning" value={rep?.warningCount ?? 0} tone="warning" />

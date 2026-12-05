@@ -112,11 +112,11 @@ export default function Containers() {
             <thead>
               <tr>
                 <th>Nome</th>
-                <th>Imagem</th>
+                <th className="hidden sm:table-cell">Imagem</th>
                 <th>Estado</th>
                 <th>CPU</th>
-                <th>RAM</th>
-                <th>Portas</th>
+                <th className="hidden md:table-cell">RAM</th>
+                <th className="hidden md:table-cell">Portas</th>
                 <th className="text-right w-12" />
               </tr>
             </thead>
@@ -133,17 +133,17 @@ export default function Containers() {
                     <td>
                       <Link to={`/investigate/${c.id}`} className="font-semibold text-text link">{c.name}</Link>
                     </td>
-                    <td className="font-mono text-xs max-w-[140px] truncate" title={c.image}>{c.image}</td>
+                    <td className="hidden sm:table-cell font-mono text-xs max-w-[140px] truncate" title={c.image}>{c.image}</td>
                     <td><StatusDot state={c.state} /></td>
                     <td className={`font-mono text-xs tabular-nums ${cpuTone}`}>
                       {stats ? `${stats.cpuPct.toFixed(1)}%` : c.state === 'running' ? '…' : '—'}
                     </td>
-                    <td className={`font-mono text-xs tabular-nums ${memTone}`} title={stats ? `${formatBytes(stats.memUsage)} / ${formatBytes(stats.memLimit)}` : undefined}>
+                    <td className={`hidden md:table-cell font-mono text-xs tabular-nums ${memTone}`} title={stats ? `${formatBytes(stats.memUsage)} / ${formatBytes(stats.memLimit)}` : undefined}>
                       {stats ? (
                         <span>{formatBytes(stats.memUsage)} <span className="text-text-faint">({stats.memPct.toFixed(0)}%)</span></span>
                       ) : c.state === 'running' ? '…' : '—'}
                     </td>
-                    <td className="font-mono text-xs tabular-nums text-text-secondary" title={formatContainerPorts(c.ports)}>
+                    <td className="hidden md:table-cell font-mono text-xs tabular-nums text-text-secondary" title={formatContainerPorts(c.ports)}>
                       {formatContainerPorts(c.ports)}
                     </td>
                     <td className="text-right">
