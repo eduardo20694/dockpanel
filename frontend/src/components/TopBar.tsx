@@ -2,6 +2,7 @@ import { useLocation } from 'react-router-dom'
 import { useHost } from '../context/HostContext'
 import { useNav } from '../context/NavContext'
 import ThemeToggle from './ThemeToggle'
+import { DEMO } from '../lib/demo'
 import HostSwitcher from './HostSwitcher'
 import { useCommandPalette } from './CommandPalette'
 import { findNav } from '../lib/nav'
@@ -38,6 +39,12 @@ export default function TopBar() {
           </nav>
         </div>
         <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+          {DEMO && (
+            <span className="pill pill-live hidden sm:inline-flex" title="Dados de exemplo: nada aqui fala com um Docker de verdade">
+              <span className="pill-dot" />
+              Demonstração
+            </span>
+          )}
           <button type="button" className="icon-btn md:hidden" onClick={palette.open} aria-label="Buscar">
             <IconSearch size={17} />
           </button>

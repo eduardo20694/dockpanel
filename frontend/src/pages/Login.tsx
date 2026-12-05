@@ -1,6 +1,7 @@
 import { FormEvent, useState } from 'react'
 import { useAuth } from '../context/AuthContext'
 import ThemeToggle from '../components/ThemeToggle'
+import { DEMO } from '../lib/demo'
 import { BrandMark } from '../components/Sidebar'
 import { IconCheck, IconGitBranch, IconKey, IconShield, IconSwarm } from '../components/icons'
 
@@ -20,8 +21,8 @@ const steps = [
 
 export default function Login() {
   const { login } = useAuth()
-  const [email, setEmail] = useState('')
-  const [password, setPassword] = useState('')
+  const [email, setEmail] = useState(DEMO ? 'ana@org.dev' : '')
+  const [password, setPassword] = useState(DEMO ? 'demonstracao' : '')
   const [showPass, setShowPass] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
@@ -108,6 +109,12 @@ export default function Login() {
               <p className="text-[15px] text-text-muted mt-2">Entre para operar seus ambientes Docker.</p>
             </div>
 
+            {DEMO && (
+              <div className="alert-info mb-6 text-[13px] leading-relaxed">
+                <strong className="font-semibold">Demonstração.</strong> Os dados são de exemplo e nada aqui fala com um Docker de verdade.
+                É só clicar em Entrar.
+              </div>
+            )}
             <form onSubmit={onSubmit} className="space-y-5">
               <label className="field">
                 <span className="field-label">Email</span>
