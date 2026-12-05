@@ -107,7 +107,7 @@ export default function GitRepos() {
 }
 
 function ProviderMark({ provider }: { provider: string }) {
-  const letter = (providerLabel[provider] || provider || 'g').slice(0, 2)
+  const letter = ({ github: 'GH', gitlab: 'GL', gitea: 'GT' } as Record<string, string>)[provider] || 'G'
   return <span className={`provider-mark provider-${provider}`}>{letter}</span>
 }
 

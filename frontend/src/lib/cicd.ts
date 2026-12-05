@@ -53,9 +53,10 @@ export function isActive(r: Pick<CIRun, 'status'>) {
 
 export function duration(seconds?: number): string {
   if (!seconds || seconds < 0) return '—'
-  if (seconds < 60) return `${Math.round(seconds)}s`
-  const m = Math.floor(seconds / 60)
-  const s = Math.round(seconds % 60)
+  const total = Math.round(seconds)
+  if (total < 60) return `${total}s`
+  const m = Math.floor(total / 60)
+  const s = total % 60
   if (m < 60) return s ? `${m}m ${s}s` : `${m}m`
   const h = Math.floor(m / 60)
   return `${h}h ${m % 60}m`

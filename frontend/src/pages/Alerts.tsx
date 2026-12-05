@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api } from '../api/client'
 import { BackendError, LoadingState } from '../components/BackendState'
-import { PageShell, PageInner, Card, Section } from '../components/ui'
+import { PageShell, PageInner, PageHeader, Card, Section } from '../components/ui'
 
 export default function Alerts() {
   const [history, setHistory] = useState<any[]>([])
@@ -30,12 +30,11 @@ export default function Alerts() {
   return (
     <PageShell>
       <PageInner>
-        <div className="mb-6">
-          <h1 className="font-display font-bold text-2xl text-text">Alertas</h1>
-          <p className="text-text-muted text-sm mt-1">
-            Histórico local (critical + warning) e digest diário. Telegram/Discord via ALERT_* — no bot: /metric e /problems.
-          </p>
-        </div>
+        <PageHeader
+          eyebrow="Visão geral"
+          title="Alertas"
+          description="Histórico local (critical + warning) e digest diário. Telegram/Discord via ALERT_*; no bot: /metric e /problems."
+        />
 
         <Section title="Histórico">
           <Card>

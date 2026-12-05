@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { api } from '../api/client'
 import { useHost } from '../context/HostContext'
 import { BackendError, LoadingState } from '../components/BackendState'
-import { PageShell, PageInner, MetricCard, Card, Section } from '../components/ui'
+import { PageShell, PageInner, PageHeader, MetricCard, Card, Section } from '../components/ui'
 
 export default function Cleanup() {
   const { hostId, hostLabel } = useHost()
@@ -33,12 +33,11 @@ export default function Cleanup() {
   return (
     <PageShell>
       <PageInner>
-        <div className="mb-6">
-          <h1 className="font-display font-bold text-2xl text-text">Limpeza</h1>
-          <p className="text-text-muted text-sm mt-1">
-            Relatório do que pode ser limpo em {hostLabel} — sem remover automaticamente.
-          </p>
-        </div>
+        <PageHeader
+          eyebrow="Infraestrutura"
+          title="Limpeza"
+          description={`Relatório do que pode ser limpo em ${hostLabel}, sem remover nada automaticamente.`}
+        />
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
           <MetricCard label="Imagens dangling" value={dangling.length} tone={dangling.length ? 'warning' : 'success'} />

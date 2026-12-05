@@ -1,34 +1,40 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api } from '../api/client'
+import type { CIOverview } from '../api/cicdTypes'
 import { useHost } from '../context/HostContext'
 import { BackendError, LoadingState } from '../components/BackendState'
-import { PageShell, PageInner, MetricCard, Card, Section, ListPanel } from '../components/ui'
+import { PageShell, PageInner, MetricCard, Card, Section } from '../components/ui'
+import { StatusGlyph } from '../components/cicd'
 import { usePoll } from '../lib/usePoll'
+import { ago, duration, refLabel } from '../lib/cicd'
+import {
+  IconAlert, IconArrowRight, IconBox, IconCpu, IconGitBranch, IconImage, IconLayers, IconMemory, IconServer, IconShield, IconZap,
+} from '../components/icons'
 
 export default function Dashboard() {
-  const { hostId, hostLabel } = useHost()
+  const { hostId, hostLabel, hostKind, hostRole } = useHost()
   const [data, setData] = useState<any>(null)
   const [security, setSecurity] = useState<any>(null)
   const [hostInfo, setHostInfo] = useState<any>(null)
+  const [ci, setCi] = useState<CIOverview | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const firstLoad = useRef(true)
 
-  useEffect(() => { firstLoad.current = true }, [hostId])
+  useEffect(() => {
+    firstLoad.current = true
+  }, [hostId])
 
   const load = useCallback(() => {
     const spin = firstLoad.current
     if (spin) setLoading(true)
-    Promise.all([
-      api.executive.summary(),
-      api.security.audit(),
-      api.system.info().catch(() => null),
-    ])
-      .then(([exec, sec, infoRes]) => {
+    Promise.all([api.executive.summary(), api.security.audit(), api.system.info().catch(() => null), api.cicd.overview().catch(() => null)])
+      .then(([exec, sec, infoRes, ciRes]) => {
         setData(exec)
         setSecurity(sec)
         setHostInfo(infoRes?.info || infoRes)
+        setCi(ciRes && typeof ciRes.runs24h === 'number' ? ciRes : null)
         setError(null)
       })
       .catch((e: Error) => setError(e.message))
@@ -47,207 +53,173 @@ export default function Dashboard() {
 
   const critical = data?.totalCritical ?? 0
   const warning = data?.totalWarning ?? 0
-  const hasCritical = critical > 0
   const healthScore = Math.max(0, 100 - critical * 25 - warning * 5)
+  const tone = healthScore >= 80 ? 'success' : healthScore >= 50 ? 'warning' : 'danger'
+  const mem = hostInfo?.MemTotal || hostInfo?.memTotal
+  const hosts = (data?.hosts || []).filter((h: any) => h.id !== 'local')
+  const kind = hostKind === 'swarm' ? `Swarm ${hostRole === 'manager' ? 'manager' : hostRole === 'worker' ? 'worker' : ''}`.trim() : hostKind === 'podman' ? 'Podman' : 'Docker'
 
   return (
     <PageShell>
       <PageInner wide>
-        {/* Hero */}
-        <div className="hero-banner">
-          <div className="relative z-10 flex flex-col md:flex-row md:items-end md:justify-between gap-6">
-            <div>
-              <div className="flex items-center gap-2 mb-3">
-                <span className="badge-brand">
-                  <span className="live-dot w-1.5 h-1.5 animate-pulse-soft" />
-                  Infraestrutura ativa
+        <section className="hero-banner">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-8">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2 mb-4">
+                <span className={`pill ${critical ? 'pill-bad' : warning ? 'pill-warn' : 'pill-ok'}`}>
+                  <span className="pill-dot" />
+                  {critical ? `${critical} crítico(s)` : warning ? `${warning} aviso(s)` : 'Tudo saudável'}
                 </span>
+                <span className="pill pill-idle"><IconServer size={12} />{kind}</span>
               </div>
-              <h1 className="font-display font-bold text-3xl md:text-4xl tracking-tight text-text mb-2">
-                {hostLabel}
-              </h1>
-              <p className="text-text-muted text-[15px] max-w-lg leading-relaxed">
-                Dockpilot no mesmo host do Docker: diagnóstico, segurança, stacks e o que fazer quando algo quebra.
+              <h1 className="font-display font-semibold text-[40px] sm:text-[48px] leading-[1.02] tracking-tight text-gradient">{hostLabel}</h1>
+              <p className="mt-3 text-text-muted text-[15px] max-w-xl leading-relaxed">
+                Diagnóstico, segurança, stacks e entregas do ambiente. Quando algo quebrar, o Dockpilot mostra o que mudou e o que fazer.
               </p>
-            </div>
-            <div className="flex flex-col sm:flex-row sm:items-end gap-4 shrink-0">
-              <div>
-                <div className="text-[11px] font-semibold uppercase tracking-wider text-text-faint mb-1">Saúde</div>
-                <div className={`font-display font-bold text-5xl tabular-nums tracking-tight leading-none ${
-                  healthScore >= 80 ? 'text-tone-success' : healthScore >= 50 ? 'text-tone-warning' : 'text-tone-danger'
-                }`}>
-                  {healthScore}
-                </div>
-              </div>
-              <div className="flex gap-3">
-                <div className="px-4 py-2.5 rounded-lg stat-box min-w-[72px]">
-                  <div className="text-[10px] uppercase tracking-wider text-text-muted mb-0.5">Crítico</div>
-                  <div className="text-xl font-display font-bold text-tone-danger tabular-nums">{critical}</div>
-                </div>
-                <div className="px-4 py-2.5 rounded-lg stat-box min-w-[72px]">
-                  <div className="text-[10px] uppercase tracking-wider text-text-muted mb-0.5">Aviso</div>
-                  <div className="text-xl font-display font-bold text-tone-warning tabular-nums">{warning}</div>
-                </div>
+              <div className="mt-6 flex flex-wrap gap-2.5">
+                {critical > 0 ? (
+                  <Link to="/broke" className="btn-primary"><IconZap size={15} />O que quebrou?</Link>
+                ) : (
+                  <Link to="/cicd" className="btn-primary"><IconGitBranch size={15} />Entregas</Link>
+                )}
+                <Link to="/containers" className="btn-outline">Containers</Link>
+                <Link to="/security" className="btn-ghost">Auditoria de segurança</Link>
               </div>
             </div>
+            <HealthRing score={healthScore} tone={tone} critical={critical} warning={warning} />
           </div>
-        </div>
+        </section>
 
         {hostInfo && (
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-6">
-            <MetricCard label="CPUs" value={hostInfo.NCPU ?? hostInfo.ncpu ?? '—'} />
-            <MetricCard
-              label="Memória"
-              value={
-                hostInfo.MemTotal || hostInfo.memTotal
-                  ? `${Math.round((hostInfo.MemTotal || hostInfo.memTotal) / 1e9)} GB`
-                  : '—'
-              }
-            />
-            <MetricCard label="Containers" value={hostInfo.Containers ?? hostInfo.containers ?? '—'} />
-            <MetricCard label="Imagens" value={hostInfo.Images ?? hostInfo.images ?? '—'} />
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+            <MetricCard label="CPUs" value={hostInfo.NCPU ?? hostInfo.ncpu ?? '—'} icon={<IconCpu size={18} />} />
+            <MetricCard label="Memória" value={mem ? `${Math.round(mem / 1e9)} GB` : '—'} icon={<IconMemory size={18} />} />
+            <MetricCard label="Containers" value={hostInfo.Containers ?? hostInfo.containers ?? '—'} icon={<IconBox size={18} />} tone="brand" />
+            <MetricCard label="Imagens" value={hostInfo.Images ?? hostInfo.images ?? '—'} icon={<IconImage size={18} />} />
           </div>
         )}
 
-        {hasCritical ? (
-          <div className="alert-danger mb-6">
-            <div>
-              <div className="font-semibold">{critical} container(s) em estado critical</div>
-              <Link to="/problems" className="text-xs mt-1 inline-block link">
-                Investigar agora →
-              </Link>
-            </div>
-          </div>
-        ) : (
-          <div className="alert-success mb-6">
-            <div className="font-medium">Infraestrutura saudável — nenhum alerta crítico.</div>
-          </div>
-        )}
-
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
-          <MetricCard
-            label="Crítico"
-            value={critical}
-            tone="danger"
-            icon={<IconAlert />}
-          />
-          <MetricCard
-            label="Aviso"
-            value={warning}
-            tone="warning"
-            icon={<IconWarn />}
-          />
-          <MetricCard
-            label="Stacks"
-            value={data?.stacksCritical ?? 0}
-            tone="brand"
-            sub="com falha"
-            icon={<IconStack />}
-          />
-          <MetricCard
-            label="Segurança"
-            value={data?.securityCritical ?? 0}
-            tone="danger"
-            sub="riscos críticos"
-            icon={<IconShield />}
-          />
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-10">
+          <MetricCard label="Crítico" value={critical} tone={critical ? 'danger' : 'default'} icon={<IconAlert size={18} />} sub="containers com falha" />
+          <MetricCard label="Aviso" value={warning} tone={warning ? 'warning' : 'default'} icon={<IconAlert size={18} />} sub="pedem atenção" />
+          <MetricCard label="Stacks" value={data?.stacksCritical ?? 0} tone={data?.stacksCritical ? 'danger' : 'default'} sub="com falha" icon={<IconLayers size={18} />} />
+          <MetricCard label="Segurança" value={data?.securityCritical ?? 0} tone={data?.securityCritical ? 'danger' : 'success'} sub="riscos críticos" icon={<IconShield size={18} />} />
         </div>
 
         {data?.diskPressure && (
-          <div className="alert-warning mb-8">
-            <div>Pressão de disco detectada — mais de 5 GB recuperáveis em imagens dangling.</div>
-          </div>
+          <div className="alert-warning mb-8">Pressão de disco: mais de 5 GB recuperáveis em imagens soltas. <Link to="/cleanup" className="link">Limpar</Link></div>
         )}
 
-        <Section title="Host conectado">
-          {(data?.hosts || []).filter((h: any) => h.id !== 'local').map((h: any) => (
-            <Card key={h.id} hover className="px-5 py-4 flex items-center justify-between mb-2">
-              <div className="flex items-center gap-3">
-                <div className={`w-9 h-9 rounded-lg flex items-center justify-center ${
-                  h.online ? 'bg-success-muted ring-1 ring-success-border' : 'bg-danger-muted ring-1 ring-danger-border'
-                }`}>
-                  <svg className={`w-4 h-4 ${h.online ? 'text-tone-success' : 'text-tone-danger'}`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                    <rect x="2" y="2" width="20" height="8" rx="2" /><rect x="2" y="14" width="20" height="8" rx="2" />
-                  </svg>
-                </div>
-                <div>
-                  <div className="font-semibold text-text">{h.label}</div>
-                  <div className="text-xs text-text-faint font-mono">{h.id}</div>
-                </div>
-              </div>
-              <div className="flex items-center gap-4 text-xs font-mono text-text-muted tabular-nums">
-                <span><span className="text-tone-danger font-semibold">{h.critical}</span> crit</span>
-                <span><span className="text-tone-warning font-semibold">{h.warning}</span> warn</span>
-                <span>{h.stacksCritical} stacks</span>
-                {h.diskReclaimGB > 0 && <span className="text-tone-brand font-semibold">~{h.diskReclaimGB.toFixed(1)} GB</span>}
-              </div>
-            </Card>
-          ))}
-        </Section>
-
-        <div className="grid lg:grid-cols-5 gap-5">
-          <Section title="Problemas recentes" className="lg:col-span-3">
-            <ListPanel>
-              {(data?.topProblems || []).length === 0 && (
-                <div className="p-8 text-sm text-text-muted text-center">Nenhum problema detectado.</div>
-              )}
-              {(data?.topProblems || []).map((p: any) => (
-                <Link key={p.containerId} to={`/investigate/${p.containerId}`} className="list-item group">
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div className="w-8 h-8 rounded-lg bg-danger-muted ring-1 ring-danger-border flex items-center justify-center shrink-0">
-                      <span className="text-tone-danger text-xs font-bold">!</span>
-                    </div>
-                    <div className="min-w-0">
-                      <div className="font-semibold text-text group-hover:text-tone-brand truncate">{p.name}</div>
-                      <div className="text-xs text-text-faint truncate">{p.reason}</div>
-                    </div>
+        <div className="grid lg:grid-cols-5 gap-6">
+          <div className="lg:col-span-3 space-y-0">
+            <Section title="Problemas recentes" action={<Link to="/problems" className="text-xs font-semibold text-text-faint hover:text-text">Ver todos</Link>}>
+              <Card className="overflow-hidden">
+                {(data?.topProblems || []).length === 0 && (
+                  <div className="px-6 py-12 text-center">
+                    <div className="mx-auto mb-3 w-10 h-10 glyph glyph-ok"><IconShield size={18} /></div>
+                    <div className="text-sm font-semibold text-text">Nenhum problema detectado</div>
+                    <div className="text-xs text-text-faint mt-1">Crash loop, OOM e saídas com erro aparecem aqui.</div>
                   </div>
-                  <span className="text-text-muted group-hover:text-tone-brand text-sm transition-colors">→</span>
-                </Link>
-              ))}
-            </ListPanel>
-          </Section>
-
-          <div className="lg:col-span-2 space-y-5">
-            <Section title="Alertas">
-              <ListPanel className="max-h-52 overflow-y-auto">
-                {(data?.recentAlerts || []).length === 0 && (
-                  <div className="p-6 text-sm text-text-muted text-center">Nenhum alerta.</div>
                 )}
-                {(data?.recentAlerts || []).map((a: any, i: number) => (
-                  <div key={i} className="px-5 py-3.5 border-b border-border-subtle last:border-0">
-                    <div className="font-semibold text-tone-danger text-sm">{a.title}</div>
-                    <div className="text-text-faint font-mono text-xs mt-0.5">{a.containerName}</div>
-                  </div>
+                {(data?.topProblems || []).map((p: any) => (
+                  <Link key={p.containerId} to={`/investigate/${p.containerId}`} className="list-item group">
+                    <div className="flex items-center gap-3.5 min-w-0">
+                      <span className="glyph glyph-bad w-8 h-8"><IconAlert size={15} /></span>
+                      <div className="min-w-0">
+                        <div className="font-semibold text-text truncate">{p.name}</div>
+                        <div className="text-xs text-text-faint truncate">{p.reason}</div>
+                      </div>
+                    </div>
+                    <IconArrowRight size={16} className="text-text-faint group-hover:text-text group-hover:translate-x-0.5 transition-transform" />
+                  </Link>
                 ))}
-              </ListPanel>
+              </Card>
             </Section>
 
+            {ci && (
+              <Section title="Entregas" action={<Link to="/cicd" className="text-xs font-semibold text-text-faint hover:text-text">Abrir CI/CD</Link>}>
+                <Card className="overflow-hidden">
+                  <div className="grid grid-cols-3 divide-x divide-border-subtle border-b border-border-subtle">
+                    <MiniStat label="Execuções 24h" value={ci.runs24h} />
+                    <MiniStat label="Sucesso" value={ci.runs24h ? `${Math.round(ci.successRate * 100)}%` : '—'} tone={ci.runs24h && ci.successRate < 0.8 ? 'warn' : 'ok'} />
+                    <MiniStat label="Deploys 24h" value={ci.deploys24h} />
+                  </div>
+                  {(ci.recent || []).slice(0, 4).map((r) => (
+                    <Link key={r.id} to={`/cicd/runs/${r.id}`} className="list-item group">
+                      <div className="flex items-center gap-3.5 min-w-0">
+                        <StatusGlyph status={r.status} size="sm" />
+                        <div className="min-w-0">
+                          <div className="text-[13px] font-semibold text-text truncate">{r.pipelineName} <span className="text-text-faint font-normal">#{r.number}</span></div>
+                          <div className="text-xs text-text-faint truncate">{r.commitMessage || 'Execução manual'} · {refLabel(r)}</div>
+                        </div>
+                      </div>
+                      <span className="text-xs text-text-faint whitespace-nowrap">{r.durationSeconds ? duration(r.durationSeconds) : ago(r.createdAt)}</span>
+                    </Link>
+                  ))}
+                  {(ci.recent || []).length === 0 && (
+                    <div className="px-6 py-8 text-center text-sm text-text-muted">
+                      Nenhuma execução ainda. <Link to="/cicd/pipelines/novo" className="link">Criar um pipeline</Link>
+                    </div>
+                  )}
+                </Card>
+              </Section>
+            )}
+          </div>
+
+          <div className="lg:col-span-2">
             <Section title="Segurança">
               <Card glow className="p-5">
                 {security ? (
-                  <div className="grid grid-cols-3 gap-3 mb-4">
-                    <div className="text-center p-3 rounded-lg bg-danger-muted ring-1 ring-danger-border">
-                      <div className="text-xl font-display font-bold text-tone-danger tabular-nums">{security.criticalCount}</div>
-                      <div className="text-[10px] text-text-muted uppercase tracking-wider mt-0.5">Crítico</div>
-                    </div>
-                    <div className="text-center p-3 rounded-lg bg-warning-muted ring-1 ring-warning-border">
-                      <div className="text-xl font-display font-bold text-tone-warning tabular-nums">{security.warningCount}</div>
-                      <div className="text-[10px] text-text-muted uppercase tracking-wider mt-0.5">Aviso</div>
-                    </div>
-                    <div className="text-center p-3 rounded-lg bg-overlay ring-1 ring-border">
-                      <div className="text-xl font-display font-bold text-text tabular-nums">{security.latestTagCount}</div>
-                      <div className="text-[10px] text-text-faint uppercase tracking-wider mt-0.5">:latest</div>
-                    </div>
+                  <div className="grid grid-cols-3 gap-2.5 mb-5">
+                    <SecStat label="Crítico" value={security.criticalCount} cls="text-tone-danger" />
+                    <SecStat label="Aviso" value={security.warningCount} cls="text-tone-warning" />
+                    <SecStat label=":latest" value={security.latestTagCount} cls="text-text" />
                   </div>
                 ) : (
                   <span className="text-text-muted text-sm">—</span>
                 )}
-                <Link to="/security" className="link text-sm font-medium">
-                  Auditoria completa →
+                <Link to="/security" className="link text-sm inline-flex items-center gap-1.5">
+                  Auditoria completa <IconArrowRight size={14} />
                 </Link>
               </Card>
             </Section>
+
+            <Section title="Alertas">
+              <Card className="overflow-hidden max-h-64 overflow-y-auto">
+                {(data?.recentAlerts || []).length === 0 && <div className="p-6 text-sm text-text-muted text-center">Nenhum alerta.</div>}
+                {(data?.recentAlerts || []).map((a: any, i: number) => (
+                  <div key={i} className="list-item !py-3">
+                    <div className="min-w-0">
+                      <div className="font-semibold text-tone-danger text-[13px] truncate">{a.title}</div>
+                      <div className="text-text-faint font-mono text-[11px] mt-0.5 truncate">{a.containerName}</div>
+                    </div>
+                  </div>
+                ))}
+              </Card>
+            </Section>
+
+            {hosts.length > 0 && (
+              <Section title="Ambientes">
+                <div className="space-y-2.5">
+                  {hosts.map((h: any) => (
+                    <Card key={h.id} hover className="px-4 py-3.5 flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <span className={`status-dot ${h.online ? 'status-dot-online' : 'status-dot-offline'}`} />
+                        <div className="min-w-0">
+                          <div className="font-semibold text-text text-[13px] truncate">{h.label}</div>
+                          <div className="text-[11px] text-text-faint font-mono">{h.id}</div>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-3 text-[11px] text-text-muted tabular-nums whitespace-nowrap">
+                        <span><b className="text-tone-danger">{h.critical}</b> crít.</span>
+                        <span><b className="text-tone-warning">{h.warning}</b> aviso</span>
+                        {h.diskReclaimGB > 0 && <span className="text-tone-brand font-semibold">~{h.diskReclaimGB.toFixed(1)} GB</span>}
+                      </div>
+                    </Card>
+                  ))}
+                </div>
+              </Section>
+            )}
           </div>
         </div>
       </PageInner>
@@ -255,31 +227,60 @@ export default function Dashboard() {
   )
 }
 
-function IconAlert() {
+function HealthRing({ score, tone, critical, warning }: { score: number; tone: 'success' | 'warning' | 'danger'; critical: number; warning: number }) {
+  const r = 54
+  const c = 2 * Math.PI * r
+  const color = tone === 'success' ? 'var(--c-success)' : tone === 'warning' ? 'var(--c-warning)' : 'var(--c-danger)'
   return (
-    <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75">
-      <circle cx="12" cy="12" r="10" /><path d="M12 8v4M12 16h.01" />
-    </svg>
+    <div className="flex items-center gap-6 shrink-0">
+      <div className="relative w-[148px] h-[148px]">
+        <svg viewBox="0 0 128 128" className="w-full h-full -rotate-90 overflow-visible" aria-hidden>
+          <defs>
+            <linearGradient id="ring-grad" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stopColor={color} />
+              <stop offset="100%" stopColor="var(--c-accent)" />
+            </linearGradient>
+          </defs>
+          <circle cx="64" cy="64" r={r} fill="none" strokeWidth="10" className="ring-track" opacity="0.6" />
+          <circle
+            cx="64" cy="64" r={r} fill="none" strokeWidth="10" strokeLinecap="round" stroke="url(#ring-grad)"
+            strokeDasharray={c} strokeDashoffset={c * (1 - score / 100)}
+            style={{ transition: 'stroke-dashoffset 1s cubic-bezier(0.16, 1, 0.3, 1)', filter: `drop-shadow(0 0 10px ${color})` }}
+          />
+        </svg>
+        <div className="absolute inset-0 flex flex-col items-center justify-center">
+          <div className="font-display text-[40px] font-semibold tabular-nums leading-none text-text">{score}</div>
+          <div className="text-[10px] font-semibold uppercase tracking-[0.18em] text-text-faint mt-1.5">saúde</div>
+        </div>
+      </div>
+      <div className="space-y-2.5">
+        <div className="stat-box">
+          <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-text-faint mb-0.5">Crítico</div>
+          <div className="text-xl font-display font-semibold text-tone-danger tabular-nums">{critical}</div>
+        </div>
+        <div className="stat-box">
+          <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-text-faint mb-0.5">Aviso</div>
+          <div className="text-xl font-display font-semibold text-tone-warning tabular-nums">{warning}</div>
+        </div>
+      </div>
+    </div>
   )
 }
-function IconWarn() {
+
+function MiniStat({ label, value, tone }: { label: string; value: number | string; tone?: 'ok' | 'warn' }) {
   return (
-    <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75">
-      <path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" /><path d="M12 9v4M12 17h.01" />
-    </svg>
+    <div className="px-5 py-4">
+      <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-text-faint mb-1.5">{label}</div>
+      <div className={`font-display text-2xl font-semibold tabular-nums ${tone === 'warn' ? 'text-tone-warning' : tone === 'ok' ? 'text-tone-success' : 'text-text'}`}>{value}</div>
+    </div>
   )
 }
-function IconStack() {
+
+function SecStat({ label, value, cls }: { label: string; value: number; cls: string }) {
   return (
-    <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75">
-      <path d="M12 2L2 7l10 5 10-5-10-5z" /><path d="M2 17l10 5 10-5M2 12l10 5 10-5" />
-    </svg>
-  )
-}
-function IconShield() {
-  return (
-    <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75">
-      <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
-    </svg>
+    <div className="text-center rounded-xl px-2 py-3" style={{ background: 'var(--c-overlay)', border: '1px solid var(--c-border)' }}>
+      <div className={`text-2xl font-display font-semibold tabular-nums ${cls}`}>{value ?? 0}</div>
+      <div className="text-[10px] text-text-faint font-semibold uppercase tracking-[0.12em] mt-1">{label}</div>
+    </div>
   )
 }

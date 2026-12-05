@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom'
 import { useEffect, useRef } from 'react'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
@@ -22,11 +23,11 @@ export default function ContainerTerminal({
     const term = new Terminal({
       theme: {
         background: bg,
-        foreground: '#F4F4F5',
-        cursor: '#c8f542',
-        selectionBackground: 'rgba(200, 245, 66, 0.28)',
+        foreground: '#e6e8f0',
+        cursor: '#a597ff',
+        selectionBackground: 'rgba(139, 123, 255, 0.3)',
       },
-      fontFamily: 'JetBrains Mono, monospace',
+      fontFamily: '"Geist Mono", ui-monospace, Menlo, monospace',
       fontSize: 13,
       cursorBlink: true,
     })
@@ -52,19 +53,20 @@ export default function ContainerTerminal({
     return () => { window.removeEventListener('resize', onResize); ws.close(); term.dispose() }
   }, [containerId, wsUrl])
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center modal-backdrop backdrop-blur-md p-6 animate-fade-in">
-      <div className="card-bordered w-full max-w-5xl flex flex-col max-h-[88vh] shadow-elevated overflow-hidden ring-1 ring-accent-border/30">
-        <div className="flex items-center justify-between px-5 py-3.5 border-b border-border bg-panel2">
-          <div className="flex items-center gap-2">
-            <span className="w-2 h-2 rounded-full bg-brand" />
-            <span className="font-mono text-sm text-text-muted">terminal · <span className="text-text font-medium">{containerName}</span></span>
-            <span className="text-xs text-text-faint">comandos entram na auditoria</span>
-          </div>
-          <button onClick={onClose} className="btn-ghost text-xs">Fechar</button>
+  return createPortal(
+    <div className="console-root" role="dialog" aria-modal="true" aria-label={`Terminal de ${containerName}`}>
+      <div className="console-window max-w-5xl max-h-[88vh]">
+        <div className="console-head">
+          <span className="console-lights" aria-hidden><i /><i /><i /></span>
+          <span className="font-mono text-[13px] text-text-muted truncate">
+            terminal · <span className="text-text font-medium">{containerName}</span>
+          </span>
+          <span className="hidden sm:inline text-xs text-text-faint">comandos entram na auditoria</span>
+          <button type="button" onClick={onClose} className="btn-ghost btn-sm ml-auto">Fechar</button>
         </div>
-        <div ref={ref} className="flex-1 p-2 min-h-[440px] bg-surface" />
+        <div ref={ref} className="console-body flex-1 p-3 min-h-[440px]" />
       </div>
-    </div>
+    </div>,
+    document.body,
   )
 }

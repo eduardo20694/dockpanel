@@ -1,161 +1,159 @@
+import { useEffect, useState } from 'react'
 import { NavLink, useLocation } from 'react-router-dom'
-import { useHost, type DockerHost } from '../context/HostContext'
+import { useHost } from '../context/HostContext'
 import { useNav } from '../context/NavContext'
+import { useAuth } from '../context/AuthContext'
+import { useCommandPalette } from './CommandPalette'
+import { navGroups, isActivePath, type NavItem } from '../lib/nav'
+import { prefGet, prefSet } from '../lib/prefs'
+import { IconChevron, IconClose, IconLogout, IconSearch } from './icons'
 
-const groups = [
-  {
-    label: 'Visão geral',
-    items: [
-      { to: '/', label: 'Painel', icon: ChartIcon },
-      { to: '/broke', label: 'Algo quebrou', icon: AlertIcon },
-      { to: '/problems', label: 'Erros', icon: AlertIcon },
-      { to: '/stacks', label: 'Stacks', icon: StackIcon },
-      { to: '/swarm', label: 'Swarm', icon: StackIcon },
-      { to: '/security', label: 'Segurança', icon: ShieldIcon },
-      { to: '/alerts', label: 'Alertas', icon: BellIcon },
-      { to: '/metrics', label: 'Métricas', icon: ChartIcon },
-      { to: '/logs', label: 'Logs', icon: LogIcon },
-    ],
-  },
-  {
-    label: 'Infraestrutura',
-    items: [
-      { to: '/containers', label: 'Containers', icon: BoxIcon },
-      { to: '/images', label: 'Imagens', icon: ImageIcon },
-      { to: '/volumes', label: 'Volumes', icon: DiskIcon },
-      { to: '/networks', label: 'Redes', icon: NetworkIcon },
-      { to: '/cleanup', label: 'Limpeza', icon: TrashIcon },
-    ],
-  },
-  {
-    label: 'Operações',
-    items: [
-      { to: '/deploy', label: 'Deploy', icon: RocketIcon },
-      { to: '/settings', label: 'Organização', icon: ShieldIcon },
-      { to: '/chaves', label: 'Chaves', icon: ShieldIcon },
-      { to: '/cicd', label: 'CI/CD', icon: RocketIcon },
-      { to: '/git', label: 'Repositórios', icon: StackIcon },
-      { to: '/gitops', label: 'GitOps', icon: StackIcon },
-      { to: '/segredos', label: 'Segredos', icon: ShieldIcon },
-      { to: '/atualizacoes', label: 'Atualizações', icon: ImageIcon },
-      { to: '/acesso', label: 'Acesso', icon: ShieldIcon },
-      { to: '/templates', label: 'Templates', icon: RocketIcon },
-      { to: '/relatorio', label: 'Relatório', icon: LogIcon },
-      { to: '/identidade', label: 'Identidade', icon: ShieldIcon },
-      { to: '/agentes', label: 'Agentes', icon: BoxIcon },
-      { to: '/observabilidade', label: 'Observabilidade', icon: ChartIcon },
-      { to: '/notificacoes', label: 'Notificações', icon: BellIcon },
-      { to: '/editor', label: 'Editor', icon: LogIcon },
-      { to: '/arquivos', label: 'Arquivos', icon: DiskIcon },
-    ],
-  },
-]
+export function BrandMark({ size = 36 }: { size?: number }) {
+  return (
+    <span className="brand-mark" style={{ width: size, height: size }}>
+      <svg viewBox="0 0 24 24" width={size * 0.56} height={size * 0.56} aria-hidden>
+        <rect x="3" y="3" width="8" height="8" rx="2.2" fill="white" />
+        <rect x="13" y="3" width="8" height="8" rx="2.2" fill="white" fillOpacity="0.55" />
+        <rect x="3" y="13" width="8" height="8" rx="2.2" fill="white" fillOpacity="0.55" />
+        <path d="M14.2 13.6l6 3.4-6 3.4z" fill="white" />
+      </svg>
+    </span>
+  )
+}
 
-function visible<T extends { to: string }>(items: T[], hosts: DockerHost[], hostKind: string, hostRole: string) {
-  const manager = hosts.some((h) => h.kind === 'swarm' && h.role === 'manager') || (hostKind === 'swarm' && hostRole === 'manager')
-  return items.filter((it) => {
-    if (it.to === '/swarm') return manager
-    return true
+function useCollapsed() {
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>(() => {
+    try {
+      return JSON.parse(prefGet('nav-collapsed') || '{}')
+    } catch {
+      return {}
+    }
   })
+  function toggle(id: string) {
+    setCollapsed((c) => {
+      const next = { ...c, [id]: !c[id] }
+      prefSet('nav-collapsed', JSON.stringify(next))
+      return next
+    })
+  }
+  return { collapsed, toggle }
 }
 
 export default function Sidebar() {
-  const { hostLabel, hosts, hostKind, hostRole } = useHost()
+  const { hosts, hostKind, hostRole } = useHost()
   const { open, close } = useNav()
+  const { user, authEnabled, logout } = useAuth()
+  const palette = useCommandPalette()
   const location = useLocation()
+  const { collapsed, toggle } = useCollapsed()
+  const manager = hosts.some((h) => h.kind === 'swarm' && h.role === 'manager') || (hostKind === 'swarm' && hostRole === 'manager')
 
-  function isActive(to: string) {
-    return to === '/' ? location.pathname === '/' : location.pathname.startsWith(to)
-  }
+  const visible = (items: NavItem[]) => items.filter((it) => !it.swarm || manager)
+
+  // Keep the current screen in view. Runs again when the Swarm entry appears,
+  // since it shifts everything below it once the host list arrives.
+  useEffect(() => {
+    const id = requestAnimationFrame(() =>
+      document.querySelectorAll('.sidebar .nav-item-active').forEach((el) => el.scrollIntoView({ block: 'nearest' })),
+    )
+    return () => cancelAnimationFrame(id)
+  }, [location.pathname, manager])
 
   const panel = (
-    <>
-      <div className="h-14 flex items-center justify-between px-5 border-b border-border shrink-0">
-        <div className="flex items-center gap-3 min-w-0">
-          <img src="/favicon.svg" alt="" className="w-8 h-8 rounded-lg shrink-0" width={32} height={32} />
-          <div className="min-w-0">
+    <div className="sidebar">
+      <div className="h-16 flex items-center justify-between gap-3 px-5 shrink-0">
+        <NavLink to="/" className="flex items-center gap-3 min-w-0 focus-ring rounded-xl" onClick={close}>
+          <BrandMark />
+          <div className="min-w-0 leading-tight">
             <div className="font-display font-semibold text-[15px] tracking-tight text-text">Dockpilot</div>
-            <div className="text-[10px] text-text-faint font-medium tracking-[0.16em]">OPERAÇÕES</div>
+            <div className="text-[10.5px] text-text-faint font-medium">Docker · Swarm · CI/CD</div>
           </div>
-        </div>
-        <button
-          type="button"
-          className="lg:hidden btn-outline btn-sm p-2"
-          onClick={close}
-          aria-label="Fechar menu"
-        >
-          <CloseIcon />
+        </NavLink>
+        <button type="button" className="lg:hidden icon-btn" onClick={close} aria-label="Fechar menu">
+          <IconClose size={16} />
         </button>
       </div>
 
-      <nav className="flex-1 py-4 px-3 overflow-y-auto space-y-6">
-        {groups.map((g) => (
-          <div key={g.label}>
-            <div className="px-3 mb-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-text-faint">
-              {g.label}
+      <div className="px-3 pb-3 shrink-0">
+        <button
+          type="button"
+          className="nav-search"
+          onClick={() => {
+            close()
+            palette.open()
+          }}
+        >
+          <IconSearch size={15} />
+          <span className="flex-1 text-left">Buscar…</span>
+          <span className="kbd">⌘K</span>
+        </button>
+      </div>
+
+      <nav className="flex-1 overflow-y-auto px-3 pb-4 space-y-4" aria-label="Navegação">
+        {navGroups.map((g) => {
+          const items = visible(g.items)
+          if (items.length === 0) return null
+          const hasActive = items.some((it) => isActivePath(it.to, location.pathname))
+          const isCollapsed = collapsed[g.id] && !hasActive
+          return (
+            <div key={g.id}>
+              <button type="button" className="nav-group-label" onClick={() => toggle(g.id)} aria-expanded={!isCollapsed}>
+                {g.label}
+                <IconChevron size={12} className={`transition-transform duration-200 ${isCollapsed ? '' : 'rotate-90'}`} />
+              </button>
+              {!isCollapsed && (
+                <div className="mt-1 space-y-0.5">
+                  {items.map((it) => {
+                    const active = isActivePath(it.to, location.pathname)
+                    const Icon = it.icon
+                    return (
+                      <NavLink
+                        key={it.to}
+                        to={it.to}
+                        end={it.to === '/'}
+                        onClick={close}
+                        className={`nav-item ${active ? 'nav-item-active' : 'nav-item-inactive'}`}
+                      >
+                        <Icon size={17} className={active ? 'nav-icon-active' : 'nav-icon-inactive'} />
+                        <span className="truncate">{it.label}</span>
+                      </NavLink>
+                    )
+                  })}
+                </div>
+              )}
             </div>
-            <div className="space-y-0.5">
-              {visible(g.items, hosts, hostKind, hostRole).map((it) => {
-                const active = isActive(it.to)
-                const Icon = it.icon
-                return (
-                  <NavLink
-                    key={it.to}
-                    to={it.to}
-                    end={it.to === '/'}
-                    onClick={close}
-                    className={`nav-item focus-ring ${active ? 'nav-item-active' : 'nav-item-inactive'}`}
-                  >
-                    {active && (
-                      <span className="absolute left-0 top-1/2 -translate-y-1/2 w-[3px] h-5 bg-gradient-brand rounded-r-full" />
-                    )}
-                    <Icon active={active} />
-                    {it.label}
-                  </NavLink>
-                )
-              })}
-            </div>
-          </div>
-        ))}
+          )
+        })}
       </nav>
 
-      <div className="p-4 border-t border-border shrink-0">
-        <div className="rounded-xl p-3.5 bg-gradient-brand-subtle ring-1 ring-accent-border">
-          <div className="flex items-center gap-2 mb-1.5">
-            <span className="live-dot w-2 h-2" />
-            <span className="text-[10px] font-bold uppercase tracking-wider text-tone-brand-strong">Live</span>
+      {authEnabled && user && (
+        <div className="p-3 shrink-0 border-t border-border">
+          <div className="flex items-center gap-3 rounded-xl px-2 py-1.5">
+            <span className="avatar">{initials(user.name || user.email)}</span>
+            <div className="min-w-0 flex-1 leading-tight">
+              <div className="text-[13px] font-semibold text-text truncate">{user.name}</div>
+              <div className="text-[11px] text-text-faint truncate">{user.email}</div>
+            </div>
+            <button type="button" className="icon-btn !w-8 !h-8" onClick={() => logout()} aria-label="Sair" title="Sair">
+              <IconLogout size={16} />
+            </button>
           </div>
-          <div className="text-sm font-semibold text-text truncate">{hostLabel}</div>
-          <div className="text-[11px] text-text-muted mt-0.5">Dockpilot</div>
         </div>
-      </div>
-    </>
+      )}
+    </div>
   )
 
   return (
     <>
-      {/* Desktop */}
-      <aside className="hidden lg:flex w-[240px] shrink-0 flex-col border-r border-border bg-surface backdrop-blur-xl h-full">
-        {panel}
-      </aside>
+      <aside className="hidden lg:block w-[264px] shrink-0 h-full">{panel}</aside>
 
-      {/* Mobile drawer */}
       <div
-        className={`fixed inset-0 z-40 lg:hidden transition-opacity duration-200 ${
-          open ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
-        }`}
+        className={`fixed inset-0 z-40 lg:hidden transition-opacity duration-200 ${open ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'}`}
         aria-hidden={!open}
       >
-        <button
-          type="button"
-          className="absolute inset-0 bg-black/50 backdrop-blur-sm"
-          onClick={close}
-          aria-label="Fechar menu"
-        />
+        <div className="absolute inset-0 modal-backdrop" onClick={close} />
         <aside
-          className={`absolute inset-y-0 left-0 w-[min(280px,88vw)] flex flex-col border-r border-border bg-surface shadow-elevated transition-transform duration-200 ${
-            open ? 'translate-x-0' : '-translate-x-full'
-          }`}
+          className={`absolute inset-y-0 left-0 w-[min(288px,88vw)] shadow-elevated transition-transform duration-300 ease-out ${open ? 'translate-x-0' : '-translate-x-full'}`}
         >
           {panel}
         </aside>
@@ -164,100 +162,7 @@ export default function Sidebar() {
   )
 }
 
-function iconCls(active: boolean) {
-  return `w-[18px] h-[18px] shrink-0 ${active ? 'nav-icon-active' : 'nav-icon-inactive'}`
-}
-
-function CloseIcon() {
-  return (
-    <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-      <path d="M6 6l12 12M18 6L6 18" strokeLinecap="round" />
-    </svg>
-  )
-}
-
-function ChartIcon({ active }: { active: boolean }) {
-  return (
-    <svg className={iconCls(active)} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75">
-      <path d="M3 3v18h18" strokeLinecap="round" /><path d="M7 16l4-4 4 4 6-8" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  )
-}
-function AlertIcon({ active }: { active: boolean }) {
-  return (
-    <svg className={iconCls(active)} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75">
-      <path d="M12 9v4M12 17h.01" strokeLinecap="round" /><path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
-    </svg>
-  )
-}
-function StackIcon({ active }: { active: boolean }) {
-  return (
-    <svg className={iconCls(active)} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75">
-      <path d="M12 2L2 7l10 5 10-5-10-5z" /><path d="M2 17l10 5 10-5M2 12l10 5 10-5" />
-    </svg>
-  )
-}
-function ShieldIcon({ active }: { active: boolean }) {
-  return (
-    <svg className={iconCls(active)} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75">
-      <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
-    </svg>
-  )
-}
-function BoxIcon({ active }: { active: boolean }) {
-  return (
-    <svg className={iconCls(active)} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75">
-      <path d="M21 16V8a2 2 0 00-1-1.73l-7-4a2 2 0 00-2 0l-7 4A2 2 0 003 8v8a2 2 0 001 1.73l7 4a2 2 0 002 0l7-4A2 2 0 0021 16z" />
-    </svg>
-  )
-}
-function ImageIcon({ active }: { active: boolean }) {
-  return (
-    <svg className={iconCls(active)} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75">
-      <rect x="3" y="3" width="18" height="18" rx="2" /><circle cx="8.5" cy="8.5" r="1.5" /><path d="M21 15l-5-5L5 21" />
-    </svg>
-  )
-}
-function DiskIcon({ active }: { active: boolean }) {
-  return (
-    <svg className={iconCls(active)} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75">
-      <ellipse cx="12" cy="5" rx="9" ry="3" /><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3" /><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5" />
-    </svg>
-  )
-}
-function NetworkIcon({ active }: { active: boolean }) {
-  return (
-    <svg className={iconCls(active)} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75">
-      <circle cx="12" cy="12" r="2" /><path d="M16.24 7.76a6 6 0 010 8.49M7.76 16.24a6 6 0 010-8.49" />
-    </svg>
-  )
-}
-function RocketIcon({ active }: { active: boolean }) {
-  return (
-    <svg className={iconCls(active)} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75">
-      <path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 00-2.91-.09z" />
-      <path d="M12 15l-3-3a22 22 0 012-3.95A12.88 12.88 0 0122 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 01-4 2z" />
-    </svg>
-  )
-}
-function BellIcon({ active }: { active: boolean }) {
-  return (
-    <svg className={iconCls(active)} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75">
-      <path d="M18 8A6 6 0 006 8c0 7-3 9-3 9h18s-3-2-3-9" /><path d="M13.73 21a2 2 0 01-3.46 0" />
-    </svg>
-  )
-}
-function LogIcon({ active }: { active: boolean }) {
-  return (
-    <svg className={iconCls(active)} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75">
-      <path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z" /><path d="M14 2v6h6M8 13h8M8 17h8M8 9h2" strokeLinecap="round" />
-    </svg>
-  )
-}
-function TrashIcon({ active }: { active: boolean }) {
-  return (
-    <svg className={iconCls(active)} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75">
-      <path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6" />
-    </svg>
-  )
+function initials(name: string) {
+  const parts = name.replace(/@.*/, '').split(/[\s._-]+/).filter(Boolean)
+  return ((parts[0]?.[0] || '') + (parts[1]?.[0] || '')).toUpperCase() || 'DP'
 }

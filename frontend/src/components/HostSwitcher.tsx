@@ -20,27 +20,29 @@ function optionLabel(h: DockerHost) {
   return `${h.label} · ${kind}${role} · ${status}`
 }
 
-/** Seletor com o tipo detectado, o papel e o motivo quando a detecção falha. */
+/** Ambiente atual: ponto de status, tipo detectado e papel no Swarm. */
 export default function HostSwitcher() {
-  const { hosts, hostId, setHostId, loading, hostDetail, hostKind, hostRole } = useHost()
+  const { hosts, hostId, setHostId, loading, hostDetail } = useHost()
   if (loading) return null
   if (hosts.length === 0) {
     return (
-      <span className="text-[11px] text-tone-warning max-w-[220px] truncate" title="Nenhum ambiente respondeu">
+      <span className="pill pill-warn" title="Nenhum ambiente respondeu">
+        <span className="pill-dot" />
         Nenhum ambiente
       </span>
     )
   }
   const current = hosts.find((h) => h.id === hostId)
+  const status = current?.status || 'online'
   const detail = current?.detail || hostDetail
   return (
-    <div className="flex flex-col items-end min-w-0 max-w-[320px]" data-testid="ambiente">
+    <div className="host-pill" data-testid="ambiente" title={detail}>
+      <span className={`status-dot status-dot-${status === 'offline' ? 'offline' : status === 'attention' ? 'attention' : 'online'}`} />
       <select
-        className="input !py-1 !px-2 !text-xs !w-auto min-w-[180px] max-w-[320px]"
+        className="max-w-[148px] sm:max-w-[260px] truncate"
         value={hostId}
         onChange={(e) => setHostId(e.target.value)}
         aria-label="Ambiente"
-        title={detail}
       >
         {hosts.map((h) => (
           <option key={h.id} value={h.id} title={h.detail || ''}>
@@ -48,11 +50,6 @@ export default function HostSwitcher() {
           </option>
         ))}
       </select>
-      {detail && (
-        <span className={`text-[10px] leading-tight text-right max-w-[320px] ${current?.status === 'offline' || (hostKind === 'swarm' && hostRole === 'worker') ? 'text-tone-warning' : 'text-text-faint'}`} title={detail}>
-          {detail}
-        </span>
-      )}
     </div>
   )
 }

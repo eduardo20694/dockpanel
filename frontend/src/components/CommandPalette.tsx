@@ -2,6 +2,8 @@ import { createContext, useContext, useEffect, useMemo, useState, ReactNode } fr
 import { useNavigate } from 'react-router-dom'
 import { useTheme } from '../context/ThemeContext'
 import type { Theme } from '../lib/theme'
+import { findNav, navIcon } from '../lib/nav'
+import { IconArrowRight, IconMoon, IconSearch, IconSun } from './icons'
 
 type PaletteItem = {
   id: string
@@ -91,7 +93,6 @@ export function CommandPaletteProvider({ children }: { children: ReactNode }) {
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
-  useEffect(() => { setActive(0) }, [q])
 
   function choose(item: PaletteItem) {
     setOpen(false)
@@ -102,47 +103,86 @@ export function CommandPaletteProvider({ children }: { children: ReactNode }) {
     if (item.to) navigate(item.to)
   }
 
+  const grouped = useMemo(() => {
+    const out: { label: string; items: { it: PaletteItem; idx: number }[] }[] = []
+    filtered.forEach((it, idx) => {
+      const label = it.theme ? 'Tema' : findNav(it.to || '')?.group.label || 'Telas'
+      let g = out.find((x) => x.label === label)
+      if (!g) {
+        g = { label, items: [] }
+        out.push(g)
+      }
+      g.items.push({ it, idx })
+    })
+    return out
+  }, [filtered])
+
+  // Groups reorder the list: keyboard order follows what is on screen.
+  const order = useMemo(() => grouped.flatMap((g) => g.items.map((x) => x.idx)), [grouped])
+  useEffect(() => {
+    setActive(order[0] ?? 0)
+  }, [order])
+
   return (
     <Ctx.Provider value={{ open: () => { setOpen(true); setQ(''); setActive(0) } }}>
       {children}
       {open && (
         <div className="cmdk-backdrop" onClick={() => setOpen(false)}>
           <div className="cmdk" role="dialog" aria-label="Paleta de comandos" onClick={(e) => e.stopPropagation()}>
-            <input
-              autoFocus
-              placeholder="Ir para…"
-              value={q}
-              aria-label="Buscar tela"
-              onChange={(e) => setQ(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'ArrowDown') {
-                  e.preventDefault()
-                  setActive((i) => Math.min(filtered.length - 1, i + 1))
-                } else if (e.key === 'ArrowUp') {
-                  e.preventDefault()
-                  setActive((i) => Math.max(0, i - 1))
-                } else if (e.key === 'Enter' && filtered[active]) {
-                  choose(filtered[active])
-                }
-              }}
-            />
-            <div className="max-h-80 overflow-y-auto py-1">
+            <div className="cmdk-input-row">
+              <IconSearch size={18} className="text-text-faint shrink-0" />
+              <input
+                autoFocus
+                placeholder="Ir para uma tela ou trocar o tema…"
+                value={q}
+                aria-label="Buscar tela"
+                onChange={(e) => setQ(e.target.value)}
+                onKeyDown={(e) => {
+                  const pos = order.indexOf(active)
+                  if (e.key === 'ArrowDown') {
+                    e.preventDefault()
+                    setActive(order[Math.min(order.length - 1, pos + 1)] ?? 0)
+                  } else if (e.key === 'ArrowUp') {
+                    e.preventDefault()
+                    setActive(order[Math.max(0, pos - 1)] ?? 0)
+                  } else if (e.key === 'Enter' && filtered[active]) {
+                    choose(filtered[active])
+                  }
+                }}
+              />
+              <span className="kbd">esc</span>
+            </div>
+            <div className="cmdk-list">
               {filtered.length === 0 && (
-                <div className="px-4 py-8 text-sm text-text-muted text-center">Nenhuma tela com esse nome.</div>
+                <div className="px-4 py-12 text-sm text-text-muted text-center">Nenhuma tela com esse nome.</div>
               )}
-              {filtered.map((it, i) => (
-                <button
-                  key={it.id}
-                  type="button"
-                  className="cmdk-item"
-                  data-active={i === active}
-                  onMouseEnter={() => setActive(i)}
-                  onClick={() => choose(it)}
-                >
-                  <span>{it.label}</span>
-                  <span className="text-xs text-text-faint">{it.hint}</span>
-                </button>
+              {grouped.map((g) => (
+                <div key={g.label}>
+                  <div className="cmdk-group">{g.label}</div>
+                  {g.items.map(({ it, idx }) => {
+                    const Icon = it.theme === 'light' ? IconSun : it.theme === 'dark' ? IconMoon : navIcon(it.to || '') || IconArrowRight
+                    return (
+                      <button
+                        key={it.id}
+                        type="button"
+                        className="cmdk-item"
+                        data-active={idx === active}
+                        onMouseEnter={() => setActive(idx)}
+                        onClick={() => choose(it)}
+                      >
+                        <span className="cmdk-item-icon"><Icon size={16} /></span>
+                        <span className="flex-1 min-w-0 truncate font-medium">{it.label}</span>
+                        <span className="text-xs text-text-faint truncate max-w-[45%]">{it.hint}</span>
+                      </button>
+                    )
+                  })}
+                </div>
               ))}
+            </div>
+            <div className="cmdk-foot">
+              <span className="flex items-center gap-1.5"><span className="kbd">↑</span><span className="kbd">↓</span> navegar</span>
+              <span className="flex items-center gap-1.5"><span className="kbd">enter</span> abrir</span>
+              <span className="ml-auto flex items-center gap-1.5"><span className="kbd">⌘K</span> abre e fecha</span>
             </div>
           </div>
         </div>

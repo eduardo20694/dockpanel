@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { api } from '../api/client'
@@ -57,7 +58,7 @@ export default function NetworkDetailModal({
   const ipam = data?.IPAM?.Config || []
   const labels = data?.Labels ? Object.entries(data.Labels) : []
 
-  return (
+  return createPortal(
     <div className="fixed inset-0 modal-backdrop backdrop-blur-md flex items-center justify-center z-50 p-4 sm:p-6 animate-fade-in" onClick={onClose}>
       <div
         className="card-bordered w-full max-w-3xl max-h-[90vh] flex flex-col shadow-elevated overflow-hidden ring-1 ring-accent-border/30"
@@ -155,7 +156,8 @@ export default function NetworkDetailModal({
           )}
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   )
 }
 

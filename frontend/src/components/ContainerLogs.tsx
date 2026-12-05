@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom'
 import { useEffect, useRef, useState } from 'react'
 import { api } from '../api/client'
 import { useHost } from '../context/HostContext'
@@ -31,21 +32,24 @@ export default function ContainerLogs({ containerId, containerName, onClose }: {
 
   useEffect(() => { boxRef.current?.scrollTo({ top: boxRef.current.scrollHeight }) }, [lines])
 
-  return (
-    <div className="fixed inset-0 modal-backdrop backdrop-blur-md flex items-center justify-center z-50 p-6 animate-fade-in">
-      <div className="card-bordered w-full max-w-4xl h-[78vh] flex flex-col shadow-elevated overflow-hidden ring-1 ring-accent-border/30">
-        <div className="flex items-center justify-between px-5 py-3.5 border-b border-border bg-panel2">
-          <div className="flex items-center gap-2">
-            <span className="live-dot w-2 h-2" />
-            <span className="font-mono text-sm text-text-muted">logs · <span className="text-text font-medium">{containerName}</span></span>
-          </div>
-          <button onClick={onClose} className="btn-ghost text-xs">Fechar</button>
+  return createPortal(
+    <div className="console-root" role="dialog" aria-modal="true" aria-label={`Logs de ${containerName}`}>
+      <div className="console-window max-w-4xl h-[78vh]">
+        <div className="console-head">
+          <span className="console-lights" aria-hidden><i /><i /><i /></span>
+          <span className="font-mono text-[13px] text-text-muted truncate">
+            logs · <span className="text-text font-medium">{containerName}</span>
+          </span>
+          <span className="live-dot w-1.5 h-1.5" aria-hidden />
+          <span className="text-xs text-text-faint">ao vivo</span>
+          <button type="button" onClick={onClose} className="btn-ghost btn-sm ml-auto">Fechar</button>
         </div>
-        <div ref={boxRef} className="flex-1 overflow-y-auto p-4 font-mono text-xs leading-relaxed text-text-muted bg-surface">
-          {lines.length === 0 && <span className="text-text-faint">Aguardando stream…</span>}
-          {lines.map((l, i) => <div key={i} className="whitespace-pre-wrap break-all hover:bg-overlay-hover px-1 -mx-1 rounded">{l}</div>)}
+        <div ref={boxRef} className="console-body flex-1 overflow-y-auto p-4 font-mono text-xs leading-relaxed">
+          {lines.length === 0 && <span className="console-faint">Aguardando stream…</span>}
+          {lines.map((l, i) => <div key={i} className="console-line">{l}</div>)}
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   )
 }

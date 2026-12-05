@@ -107,7 +107,7 @@ export default function Containers() {
 
         {error && <div className="mb-4"><BackendError message={error} /></div>}
 
-        <DataTableWrap title={`${containers.length} containers`}>
+        <DataTableWrap title={`${containers.length} ${containers.length === 1 ? 'container' : 'containers'}`}>
           <table className="data-table">
             <thead>
               <tr>

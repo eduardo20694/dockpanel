@@ -33,17 +33,17 @@ export default {
           border: 'var(--c-accent-border)',
         },
         success: {
-          DEFAULT: '#10B981',
+          DEFAULT: 'var(--c-success)',
           muted: 'var(--c-success-muted)',
           border: 'var(--c-success-border)',
         },
         warning: {
-          DEFAULT: '#F59E0B',
+          DEFAULT: 'var(--c-warning)',
           muted: 'var(--c-warning-muted)',
           border: 'var(--c-warning-border)',
         },
         danger: {
-          DEFAULT: '#EF4444',
+          DEFAULT: 'var(--c-danger)',
           muted: 'var(--c-danger-muted)',
           border: 'var(--c-danger-border)',
         },
@@ -51,7 +51,7 @@ export default {
       fontFamily: {
         sans: ['Geist', 'Inter', 'ui-sans-serif', 'system-ui', 'sans-serif'],
         display: ['Geist', 'Inter', 'ui-sans-serif', 'system-ui', 'sans-serif'],
-        mono: ['"Geist Mono"', 'ui-monospace', 'monospace'],
+        mono: ['"Geist Mono"', 'ui-monospace', 'SFMono-Regular', 'Menlo', 'monospace'],
       },
       boxShadow: {
         glow: 'var(--c-shadow-glow)',
@@ -61,23 +61,24 @@ export default {
         elevated: 'var(--c-shadow-elevated)',
       },
       backgroundImage: {
-        'gradient-brand': 'linear-gradient(135deg, #60a5fa 0%, #3b9eff 45%, #2563eb 100%)',
+        'gradient-brand': 'var(--c-grad-brand)',
         'gradient-brand-subtle': 'var(--c-gradient-brand-subtle)',
       },
       animation: {
-        'fade-in': 'fadeIn 0.35s ease-out',
-        'slide-up': 'slideUp 0.4s cubic-bezier(0.16, 1, 0.3, 1)',
-        'pulse-soft': 'pulseSoft 3s ease-in-out infinite',
+        'fade-in': 'fadeIn 0.3s ease-out both',
+        'slide-up': 'slideUp 0.45s cubic-bezier(0.16, 1, 0.3, 1) both',
+        'pulse-soft': 'pulseSoft 2.4s ease-in-out infinite',
+        'spin-slow': 'spin 2.4s linear infinite',
       },
       keyframes: {
-        fadeIn: { '0%': { opacity: '1' }, '100%': { opacity: '1' } },
+        fadeIn: { '0%': { opacity: '0' }, '100%': { opacity: '1' } },
         slideUp: {
-          '0%': { opacity: '1', transform: 'none' },
-          '100%': { opacity: '1', transform: 'none' },
+          '0%': { transform: 'translateY(8px)' },
+          '100%': { transform: 'none' },
         },
         pulseSoft: {
           '0%, 100%': { opacity: '1' },
-          '50%': { opacity: '0.5' },
+          '50%': { opacity: '0.45' },
         },
       },
     },
