@@ -17,6 +17,7 @@ import (
 	"dockerpilot/internal/apikey"
 	"dockerpilot/internal/audit"
 	"dockerpilot/internal/auth"
+	"dockerpilot/internal/cicd"
 	"dockerpilot/internal/collector"
 	"dockerpilot/internal/dockerclient"
 	"dockerpilot/internal/envx"
@@ -144,6 +145,16 @@ func main() {
 	if updateSvc != nil {
 		updateSvc.Notify = func(title, body string) { _ = notifier.SendSeverity("warning", title, body, nil) }
 	}
+	var ciSvc *cicd.Service
+	if cs, err := cicd.Open(dataDir, pool); err != nil {
+		log.Printf("aviso: CI/CD desabilitado: %v", err)
+	} else {
+		ciSvc = cs
+		ciSvc.Secrets = secretStore
+		ciSvc.Audit = auditLog
+		ciSvc.Notify = func(severity, title, body string) { _ = notifier.SendSeverity(severity, title, body, nil) }
+		ciSvc.Start(ctx, cicd.StartOptions{Execute: true, Poll: true})
+	}
 	alerts.NewScanner(pool, notifier, st).Start(ctx)
 	telegram.NewFromEnv(pool, notifier).Start(ctx)
 	collector.New(pool, st).Start(ctx)
@@ -172,6 +183,7 @@ func main() {
 		Hosts: pool, Store: st, LogStore: logStore, Auth: authSvc,
 		Audit: auditLog, Orgs: orgs, Resolved: resolvedStore, DataDir: dataDir,
 		Keys: keys, GitOps: gitStore, Secrets: secretStore, Updates: updateSvc, Agents: agentHub, MFA: mfaStore,
+		CICD: ciSvc,
 	})
 
 	port := os.Getenv("PORT")

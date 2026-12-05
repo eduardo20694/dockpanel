@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"log"
 	"strings"
+	"time"
 
 	"dockerpilot/internal/apikey"
 	"dockerpilot/internal/audit"
+	"dockerpilot/internal/cicd"
 	"dockerpilot/internal/deploy"
 	"dockerpilot/internal/dockerclient"
 	"dockerpilot/internal/envx"
@@ -70,7 +72,20 @@ func main() {
 		upd.Start(ctx, aud)
 	}
 
-	s := buildMCP(pool, orgs, aud, resolvedStore, Services{Git: gitStore, Secrets: sec, Updates: upd, Keys: keys})
+	ci, err := cicd.Open(dataDir, pool)
+	if err != nil {
+		log.Printf("mcp: CI/CD desabilitado: %v", err)
+		ci = nil
+	} else {
+		ci.Secrets, ci.Audit = sec, aud
+		// The panel runs the pipelines. Only an MCP-only setup executes here,
+		// a few seconds behind, so a running panel always claims first.
+		if envx.Get("CI_EXECUTOR") == "1" {
+			ci.Start(ctx, cicd.StartOptions{Execute: true, ClaimDelay: 5 * time.Second})
+		}
+	}
+
+	s := buildMCP(pool, orgs, aud, resolvedStore, Services{CICD: ci, Git: gitStore, Secrets: sec, Updates: upd, Keys: keys})
 
 	if addr := strings.TrimSpace(envx.Get("MCP_ADDR")); addr != "" {
 		if err := serveHTTP(addr, s, dataDir, aud); err != nil {
@@ -85,7 +100,7 @@ func main() {
 
 func buildMCP(pool *dockerclient.Pool, orgs *org.Store, aud *audit.Log, resolvedStore *resolved.Store, svc Services) *server.MCPServer {
 	s := server.NewMCPServer("dockpilot", "1.1.0",
-		server.WithInstructions("Dockpilot opera o Docker Engine (socket ou ssh://) sem exigir Portainer. Leia dockpilot_guidance se hesitar. Prefira ferramentas de leitura antes de escrever. DOCKERPILOT_READONLY bloqueia escritas de propósito. Não invente host_id: chame list_environments. Para 'o que quebrou' use what_broke. Docker standalone e Docker Swarm são os ambientes suportados."),
+		server.WithInstructions("Dockpilot opera o Docker Engine (socket ou ssh://) sem exigir Portainer. Leia dockpilot_guidance se hesitar. Prefira ferramentas de leitura antes de escrever. DOCKERPILOT_READONLY bloqueia escritas de propósito. Não invente host_id: chame list_environments. Para 'o que quebrou' use what_broke. Docker standalone e Docker Swarm são os ambientes suportados. CI/CD: cicd_pipelines, cicd_run e cicd_run_status; git: git_repos, git_commits, git_file."),
 		server.WithToolHandlerMiddleware(toolGate(aud)),
 	)
 
@@ -111,6 +126,7 @@ func buildMCP(pool *dockerclient.Pool, orgs *org.Store, aud *audit.Log, resolved
 	registerProductTools(s, pool, orgs, aud, resolvedStore)
 	registerCoverageTools(s, pool)
 	registerPlatformTools(s, pool, aud, svc)
+	registerCICDTools(s, svc.CICD)
 	registerOrchestratorTools(s, pool)
 	registerGapTools(s)
 	return s

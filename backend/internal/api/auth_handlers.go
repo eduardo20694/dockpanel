@@ -64,6 +64,23 @@ func rateLimitLocal(key string) int64 {
 	return e.n
 }
 
+// loginFailures reads the failure count of the last minute without adding one.
+func loginFailures(key string) int64 {
+	localRatesMu.Lock()
+	defer localRatesMu.Unlock()
+	e, ok := localRates[key]
+	if !ok || time.Since(e.t) > time.Minute {
+		return 0
+	}
+	return e.n
+}
+
+func clearLoginFailures(key string) {
+	localRatesMu.Lock()
+	defer localRatesMu.Unlock()
+	delete(localRates, key)
+}
+
 func (s *Server) authLogin(w http.ResponseWriter, r *http.Request) {
 	if s.Auth == nil || !s.Auth.Enabled {
 		w.Header().Set("Content-Type", "application/json")
@@ -85,13 +102,18 @@ func (s *Server) authLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	// The per-IP limit trusts X-Forwarded-For, which a client can forge. The
 	// per-account limit cannot be dodged that way.
-	if n := rateLimitLocal("login-account:" + strings.ToLower(strings.TrimSpace(body.Email))); n > 10 {
+	// Only failures count, so someone who logs in often is never locked out.
+	accountKey := "login-account:" + strings.ToLower(strings.TrimSpace(body.Email))
+	if loginFailures(accountKey) >= 10 {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusTooManyRequests)
 		_ = json.NewEncoder(w).Encode(map[string]string{"error": "muitas tentativas para esta conta — aguarde 1 minuto"})
 		return
 	}
 	if s.MFA != nil && s.MFA.HasTOTP(body.Email) && !s.MFA.CheckTOTP(body.Email, body.TOTP, time.Now()) {
+		if body.TOTP != "" {
+			rateLimitLocal(accountKey)
+		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusUnauthorized)
 		_ = json.NewEncoder(w).Encode(map[string]any{"error": "código TOTP obrigatório", "mfa": true})
@@ -102,6 +124,7 @@ func (s *Server) authLogin(w http.ResponseWriter, r *http.Request) {
 		if u, ok, err2 := s.Orgs.Authenticate(body.Email, body.Password); err2 == nil && ok {
 			tok, err3 := s.Auth.Issue(auth.User{ID: u.ID, Email: u.Email, Name: u.Name, Role: u.Role, OrgID: u.OrgID})
 			if err3 == nil {
+				clearLoginFailures(accountKey)
 				setAuthCookies(w, r, tok)
 				writeJSON(w, map[string]interface{}{"user": auth.User{ID: u.ID, Email: u.Email, Name: u.Name, Role: u.Role, OrgID: u.OrgID}})
 				return
@@ -109,11 +132,13 @@ func (s *Server) authLogin(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err != nil {
+		rateLimitLocal(accountKey)
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusUnauthorized)
 		_ = json.NewEncoder(w).Encode(map[string]string{"error": "Email ou senha incorretos"})
 		return
 	}
+	clearLoginFailures(accountKey)
 	setAuthCookies(w, r, res.AccessToken)
 	writeJSON(w, map[string]interface{}{"user": res.User})
 }

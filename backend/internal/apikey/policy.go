@@ -42,6 +42,13 @@ var mutatingTools = map[string]string{
 	"swarm_config_delete": "/api/swarm/configs/x",
 	"swarm_stack_deploy":  "/api/swarm/stacks",
 	"swarm_stack_remove":  "/api/swarm/stacks/x",
+	"cicd_run":            "/api/cicd/pipelines/x/run",
+	"cicd_cancel":         "/api/cicd/runs/x/cancel",
+	"cicd_approve":        "/api/cicd/runs/x/approve",
+	"cicd_retry":          "/api/cicd/runs/x/retry",
+	"cicd_redeploy":       "/api/cicd/runs/x/redeploy",
+	"cicd_pipeline_save":  "/api/cicd/pipelines",
+	"git_repo_add":        "/api/cicd/repos",
 }
 
 var stackTools = map[string]bool{
@@ -81,6 +88,10 @@ func AllowTool(p Principal, name string) error {
 func (p Principal) AllowsCall(tool, host, stack string) error {
 	if !p.Guest && len(p.Hosts) == 0 && len(p.Stacks) == 0 {
 		return nil
+	}
+	// CI/CD runs code and deploys anywhere: never for scoped keys.
+	if strings.HasPrefix(tool, "cicd_") || strings.HasPrefix(tool, "git_") {
+		return ErrForbidden
 	}
 	if len(p.Hosts) > 0 && !has(p.Hosts, host) {
 		return ErrForbidden

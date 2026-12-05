@@ -80,6 +80,10 @@ func userFromPrincipal(p apikey.Principal) auth.User {
 }
 
 func isPublicRoute(path string) bool {
+	// CI/CD webhooks carry their own HMAC signature per repository.
+	if strings.HasPrefix(path, "/api/cicd/webhook/") && strings.Count(path, "/") == 4 {
+		return true
+	}
 	switch path {
 	case "/api/health", "/api/health/detailed", "/api/openapi.json",
 		"/api/auth/login", "/api/auth/config", "/api/auth/sso", "/api/auth/sso/exchange",
