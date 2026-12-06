@@ -45,6 +45,7 @@ const Notify = lazy(() => import('./pages/Notify'))
 const Editor = lazy(() => import('./pages/Editor'))
 const Files = lazy(() => import('./pages/Files'))
 const CICD = lazy(() => import('./pages/CICD'))
+const CIMetricsPage = lazy(() => import('./pages/CIMetrics'))
 const CIRunPage = lazy(() => import('./pages/CIRun'))
 const PipelineEditor = lazy(() => import('./pages/PipelineEditor'))
 const GitRepos = lazy(() => import('./pages/GitRepos'))
@@ -110,6 +111,7 @@ function AppRoutes() {
         <Route path="/chaves" element={<APIKeys />} />
         <Route path="/gitops" element={<GitOps />} />
         <Route path="/cicd" element={<CICD />} />
+        <Route path="/cicd/metrics" element={<CIMetricsPage />} />
         <Route path="/cicd/runs/:id" element={<CIRunPage />} />
         <Route path="/cicd/pipelines/:id" element={<PipelineEditor />} />
         <Route path="/git" element={<GitRepos />} />

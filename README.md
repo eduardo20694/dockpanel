@@ -61,7 +61,7 @@ Não reimplementamos Edge nem o catálogo inteiro de ~380 rotas do Portainer, e 
 | Log Center | Busca, incidentes, retenção em `/api/logs/incidents/retention` |
 | Organização | Pessoas, times, SSO, custo, auditoria |
 | Deploy | `docker compose` e drift |
-| CI/CD | Pipelines por push, tag ou pull request: testes em contêiner, build da imagem, deploy em compose ou Swarm com health check e rollback, e um ambiente de preview por pull request |
+| CI/CD | Pipelines por push, tag, pull request ou cron: testes em contêiner, build da imagem, deploy em compose ou Swarm com health check e rollback, preview por pull request, ambientes com *voltar versão*, diagnóstico de falha e métricas DORA |
 | Repositórios | Git conectado (GitHub, GitLab, Gitea ou qualquer remoto): branches, commits, arquivos, comparação e webhook |
 | MCP | As mesmas capacidades para Cursor, Claude e outros clientes stdio |
 
@@ -163,6 +163,7 @@ O Dockpilot leva o código do repositório até o Docker ou o Swarm, sem outro s
 | Tag | Glob em `tags`, por exemplo `v*` |
 | Pull request | `pullRequests: true`: testa o PR que aponta para as branches do pipeline. Código de PR não vê o cofre, não faz push nem deploy, e a imagem ganha a tag `pr-<n>-<commit>` |
 | Manual | Botão Executar, API ou a ferramenta MCP `cicd_run` |
+| Agendamento | Cron por pipeline (`0 3 * * *`, `@daily`, `*/15 9-18 * * 1-5`) com fuso, branch e variáveis próprias |
 
 Os passos vêm do `.dockpilot.yml` do repositório, lido no commit da execução. Sem o arquivo, valem os passos salvos no painel.
 
@@ -192,6 +193,8 @@ steps:
 
 Os passos `run` rodam em contêineres com o workspace em `/workspace`. Variáveis disponíveis: `CI`, `DOCKPILOT_COMMIT`, `DOCKPILOT_SHORT`, `DOCKPILOT_REF`, `DOCKPILOT_REF_TYPE`, `DOCKPILOT_TAG`, `DOCKPILOT_RUN`, `DOCKPILOT_RUN_ID`, `DOCKPILOT_PIPELINE`, `DOCKPILOT_REPO`, `DOCKPILOT_PR`, `DOCKPILOT_PREVIEW` (`1` nas execuções de preview) e `DOCKPILOT_IMAGE` (a última imagem construída). Nas strings valem `{{sha}}`, `{{short}}`, `{{ref}}`, `{{branch}}`, `{{tag}}`, `{{run}}`, `{{pipeline}}` e `{{image}}`.
 
+**Variáveis por execução.** Uma execução manual ou agendada pode levar variáveis (`TARGET=staging`, `SUITE=full`): no corpo de `POST /api/cicd/pipelines/<id>/run` (`{"vars": {...}}`), no campo *Variáveis* do botão Executar ou no parâmetro `vars` de `cicd_run`. Elas entram no ambiente de todos os passos, por cima do `env:` do arquivo, e nas strings como `{{var.NOME}}`. Nomes começam com letra ou `_`; `CI` e `DOCKPILOT_*` são reservados. Ficam gravadas na execução, aparecem nela e voltam iguais num *Executar de novo*.
+
 Segredos do cofre no grupo do pipeline (`secretsFrom`, padrão `ci-<nome>`) viram variáveis de ambiente e são mascarados no log. `REGISTRY_USERNAME`, `REGISTRY_PASSWORD` e `REGISTRY_SERVER` fazem o login no registry para o push e para o deploy no Swarm.
 
 **Tempo real.** A tela da execução e o painel do CI/CD recebem eventos do servidor (SSE) em `GET /api/cicd/runs/<id>/events` (estado, log a partir de `?offset=` e `done`) e `GET /api/cicd/events` (resumo a cada mudança). O log aparece linha a linha, sem polling. As respostas levam `X-Accel-Buffering: no`, que o nginx da imagem respeita; atrás de outro proxy, desligue o buffering para esses caminhos. Se o stream não estiver disponível, a tela volta a consultar a cada 2 s sozinha.
@@ -208,6 +211,18 @@ Um novo push no PR atualiza o mesmo ambiente. Quando o PR é fechado ou mergeado
 
 O deploy confere a saúde depois de subir. No compose, os contêineres precisam ficar de pé (e saudáveis, se houver healthcheck) sem reiniciar. No Swarm, o rolling update precisa convergir. Se não ficar saudável, o Dockpilot volta para a versão anterior e marca a execução como revertida. Com `requireApproval`, os testes e o build rodam e o deploy espera uma aprovação de até 24 horas. Quem disparou não aprova o próprio deploy, a não ser um admin. O resultado vai para o commit (GitHub, GitLab, Gitea), para os canais de notificação e para a auditoria.
 
+### Para quem opera: agendamentos, ambientes, diagnóstico e métricas
+
+**Agendamentos.** Na aba *Agendamentos* da pipeline (ou `POST /api/cicd/pipelines/<id>/schedules`, ou `cicd_schedule_save`), cada pipeline tem até 20 crons: cinco campos ou `@hourly`, `@daily`, `@weekly`, `@monthly`, com nomes de mês e dia (`mon-fri`) e fuso (`America/Sao_Paulo`; padrão UTC). O intervalo mínimo é 5 minutos. A tela mostra o cron em português ("dias úteis às 09:00"), as próximas execuções e o resultado da última. Um horário não dispara se a execução anterior do mesmo agendamento ainda está rodando, e um horário perdido por mais de 30 minutos (painel desligado) não é recuperado depois. Pausar, editar e apagar: `PUT` e `DELETE` em `/api/cicd/pipelines/<id>/schedules/<sid>`.
+
+**Ambientes e rollback.** `GET /api/cicd/environments` (e a seção *Ambientes* do CI/CD) mostra, para cada destino de deploy (host + compose/stack/serviço), a versão no ar, a anterior, a última tentativa, os deploys de 30 dias e o histórico. *Voltar versão* (`POST /api/cicd/pipelines/<id>/rollback`, ou `cicd_rollback`) redeploya a versão anterior saudável sem rodar testes nem build e sem esperar aprovação; com `runId` (ou `to_run_id`) volta para uma execução específica. Se o último deploy falhou e o rollback automático já agiu, volta para a versão que está no ar. Fica na auditoria.
+
+**Diagnóstico de falha.** Uma execução que falhou ou foi revertida ganha um diagnóstico na própria tela (`GET /api/cicd/runs/<id>/diagnosis`, ou `cicd_diagnose`): o passo que quebrou, a causa provável (disco, memória, tempo, registry, imagem, rede, porta, build, dependência, compilação, testes, saúde, permissão ou configuração), dicas do que fazer, as linhas de erro do log, os commits que entraram desde o último sucesso na mesma branch e se o mesmo commit já passou antes (teste instável). `GET /api/cicd/runs/<id>/lines?step=testes&grep=FAIL&context=3&tail=200` (ou `cicd_logs`) devolve só o log de um passo, filtrado.
+
+**Métricas DORA.** `/cicd/metrics` (ou `GET /api/cicd/metrics?days=30&pipeline=<id>`, ou `cicd_metrics`) mede as quatro métricas de entrega, com o nível (elite, alto, médio, baixo) e a comparação com o período anterior: frequência de deploy, lead time (do commit ao deploy saudável), taxa de falha de mudanças e tempo de recuperação (até o rollback automático ou o próximo deploy bom). Mostra também deploys por dia, duração e fila (p50/p95), os passos mais lentos e os que mais falham, e os commits que falharam e passaram com o mesmo código (flaky). Previews de PR ficam fora das métricas.
+
+**Para um agente.** `cicd_run` devolve na hora; `cicd_wait` espera a execução terminar (até 30 min) ou parar na aprovação e, se falhar, já traz o diagnóstico. Um ciclo completo fica `cicd_run` → `cicd_wait` → `cicd_diagnose`/`cicd_logs` → corrigir → `cicd_retry` ou `cicd_rollback`.
+
 Variáveis:
 
 | Variável | Para quê |
@@ -217,7 +232,7 @@ Variáveis:
 | `DOCKERPILOT_CI_EXECUTOR=1` | Faz o `dockerpilot-mcp` também executar a fila quando roda sem o painel |
 | `DOCKERPILOT_CI_ALLOW_FILE=1` | Aceita repositórios `file://` (testes e espelhos locais) |
 
-Ferramentas MCP: `cicd_overview`, `cicd_pipelines`, `cicd_runs`, `cicd_run_status`, `cicd_run`, `cicd_cancel`, `cicd_approve`, `cicd_retry`, `cicd_redeploy`, `cicd_validate`, `cicd_suggest_pipeline`, `cicd_pipeline_save`, `cicd_previews`, `cicd_preview_remove`, `git_repos`, `git_repo_add`, `git_refs`, `git_commits`, `git_tree`, `git_file` e `git_compare`. Chaves de convidado e chaves com escopo de stack ou host não usam CI/CD.
+Ferramentas MCP: `cicd_overview`, `cicd_pipelines`, `cicd_runs`, `cicd_run_status`, `cicd_run`, `cicd_wait`, `cicd_cancel`, `cicd_approve`, `cicd_retry`, `cicd_redeploy`, `cicd_rollback`, `cicd_environments`, `cicd_diagnose`, `cicd_logs`, `cicd_metrics`, `cicd_schedules`, `cicd_schedule_save`, `cicd_schedule_delete`, `cicd_validate`, `cicd_suggest_pipeline`, `cicd_pipeline_save`, `cicd_pipeline_delete`, `cicd_previews`, `cicd_preview_remove`, `git_repos`, `git_repo_add`, `git_refs`, `git_commits`, `git_tree`, `git_file` e `git_compare`. Chaves de convidado e chaves com escopo de stack ou host não usam CI/CD. Chaves e usuários com papel `viewer` veem métricas, ambientes, diagnósticos e logs, mas não disparam, não voltam versão, não agendam e não apagam pipelines.
 
 ## GitOps, cofre e atendimento
 

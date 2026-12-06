@@ -416,6 +416,10 @@ func (s *Service) Enqueue(orgID string, t Trigger) (Run, bool, error) {
 	default:
 		return Run{}, false, errors.New("tipo de ref inválido")
 	}
+	vars, err := CleanVars(t.Vars)
+	if err != nil {
+		return Run{}, false, err
+	}
 	automatic := t.Trigger == "webhook" || t.Trigger == "poll"
 	if automatic && t.Commit != "" {
 		for _, r := range s.st.allRuns() {
@@ -451,7 +455,7 @@ func (s *Service) Enqueue(orgID string, t Trigger) (Run, bool, error) {
 		ID: newID("run_"), Number: number, PipelineID: p.ID, PipelineName: p.Name, OrgID: p.OrgID, RepoID: p.RepoID,
 		Ref: t.Ref, RefType: t.RefType, Commit: t.Commit, CommitMessage: clip(t.Message, 200), Author: clip(t.Author, 100),
 		PRNumber: t.PRNumber, Preview: t.Preview && t.RefType == "pr", BaseRef: t.BaseRef, Trigger: trigger, Actor: t.Actor, Status: StatusQueued,
-		DeployOnly: t.DeployOnly, SourceRunID: t.SourceRunID, HostID: p.HostID,
+		DeployOnly: t.DeployOnly, SourceRunID: t.SourceRunID, HostID: p.HostID, Vars: vars,
 		Steps:     []StepState{{Name: "checkout", Kind: "checkout", Status: StepPending}},
 		CreatedAt: time.Now().UTC(),
 	}
@@ -611,7 +615,7 @@ func (s *Service) Retry(orgID, id, actor string) (Run, error) {
 	run, _, err := s.Enqueue(orgID, Trigger{
 		PipelineID: r.PipelineID, Ref: r.Ref, RefType: r.RefType, Commit: r.Commit,
 		PRNumber: r.PRNumber, Preview: r.Preview, BaseRef: r.BaseRef, Message: r.CommitMessage, Author: r.Author, Trigger: "retry", Actor: actor,
-		DeployOnly: r.DeployOnly, SourceRunID: r.SourceRunID,
+		DeployOnly: r.DeployOnly, SourceRunID: r.SourceRunID, Vars: r.Vars,
 	})
 	return run, err
 }
@@ -619,6 +623,10 @@ func (s *Service) Retry(orgID, id, actor string) (Run, error) {
 // Redeploy ships what an earlier successful run built again: the way back
 // to any previous version.
 func (s *Service) Redeploy(orgID, id, actor string) (Run, error) {
+	return s.redeploy(orgID, id, actor, "redeploy")
+}
+
+func (s *Service) redeploy(orgID, id, actor, trigger string) (Run, error) {
 	r, err := s.Run(orgID, id)
 	if err != nil {
 		return Run{}, err
@@ -634,8 +642,8 @@ func (s *Service) Redeploy(orgID, id, actor string) (Run, error) {
 	}
 	run, _, err := s.Enqueue(orgID, Trigger{
 		PipelineID: r.PipelineID, Ref: r.Ref, RefType: r.RefType, Commit: r.Commit,
-		PRNumber: r.PRNumber, Preview: r.Preview, BaseRef: r.BaseRef, Message: r.CommitMessage, Author: r.Author, Trigger: "redeploy", Actor: actor,
-		DeployOnly: true, SourceRunID: src.ID,
+		PRNumber: r.PRNumber, Preview: r.Preview, BaseRef: r.BaseRef, Message: r.CommitMessage, Author: r.Author, Trigger: trigger, Actor: actor,
+		DeployOnly: true, SourceRunID: src.ID, Vars: r.Vars,
 	})
 	return run, err
 }
@@ -822,6 +830,7 @@ func (s *Service) pollOnce(ctx context.Context) {
 		s.lastExpire = time.Now()
 		s.expirePreviews(c)
 	}
+	s.fireSchedules(time.Now())
 	repos := map[string]Repo{}
 	for _, r := range c.Repos {
 		repos[r.ID] = r

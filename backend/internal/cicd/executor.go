@@ -500,6 +500,9 @@ func (x *execution) prepareInner(ctx context.Context) error {
 		if r.Author == "" {
 			r.Author = info.Author
 		}
+		if r.CommitAt.IsZero() {
+			r.CommitAt = info.Date.UTC()
+		}
 	})
 	x.log.Sys("commit %s · %s · %s", shortSHA(sha), info.Author, info.Subject)
 	ws, err := os.MkdirTemp("", "dockpilot-ci-")
@@ -657,8 +660,21 @@ func (x *execution) buildEnv() {
 	if run.Preview {
 		x.baseEnv["DOCKPILOT_PREVIEW"] = "1"
 	}
+	for k, v := range run.Vars {
+		x.vars["var."+k] = v
+	}
 	for k, v := range x.spec.Env {
 		x.baseEnv[k] = x.vars.Expand(v)
+	}
+	// Run variables win over the spec's env.
+	if len(run.Vars) > 0 {
+		names := make([]string, 0, len(run.Vars))
+		for k, v := range run.Vars {
+			x.baseEnv[k] = v
+			names = append(names, k)
+		}
+		sort.Strings(names)
+		x.log.Sys("variáveis desta execução: %s", strings.Join(names, ", "))
 	}
 }
 
@@ -826,7 +842,7 @@ func (x *execution) needsApproval() bool {
 		return false
 	}
 	t := x.snapshot().Trigger
-	return t != "redeploy"
+	return t != "redeploy" && t != "rollback"
 }
 
 // waitApproval parks the run until someone approves or cancels it (24 h).

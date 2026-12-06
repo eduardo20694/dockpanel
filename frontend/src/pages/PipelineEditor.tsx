@@ -4,6 +4,7 @@ import { api } from '../api/client'
 import type { CIRun, GitRepo, Pipeline, PipelineInput, PipelineSuggestion, SpecIssue, SpecPreview } from '../api/cicdTypes'
 import { useHost } from '../context/HostContext'
 import { PageShell, PageInner, PageHeader, Card, Btn, Section, Field, Toggle, Tabs } from '../components/ui'
+import { ScheduleEditor } from '../components/devops'
 import { RunsTable } from '../components/cicd'
 import { LoadingState } from '../components/BackendState'
 import PipelineGraph from '../components/PipelineGraph'
@@ -75,7 +76,7 @@ export default function PipelineEditor() {
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const [saved, setSaved] = useState('')
-  const [tab, setTab] = useState<'config' | 'spec' | 'runs'>('config')
+  const [tab, setTab] = useState<'config' | 'spec' | 'runs' | 'schedules'>('config')
   const [check, setCheck] = useState<{ valid: boolean; issues: SpecIssue[] } | null>(null)
   const [preview, setPreview] = useState<SpecPreview | null>(null)
   const [previewRef, setPreviewRef] = useState('')
@@ -259,7 +260,7 @@ export default function PipelineEditor() {
 
         {!isNew && (
           <div className="mb-6">
-            <Tabs value={tab} onChange={setTab} items={[{ id: 'config', label: 'Configuração' }, { id: 'spec', label: 'Passos' }, { id: 'runs', label: 'Execuções', count: runs.length }]} />
+            <Tabs value={tab} onChange={setTab} items={[{ id: 'config', label: 'Configuração' }, { id: 'spec', label: 'Passos' }, { id: 'schedules', label: 'Agendamentos', count: pipe?.schedules?.length || undefined }, { id: 'runs', label: 'Execuções', count: runs.length }]} />
           </div>
         )}
 
@@ -454,6 +455,8 @@ export default function PipelineEditor() {
             </div>
           </form>
         )}
+
+        {!isNew && tab === 'schedules' && pipe && <ScheduleEditor pipelineId={pipe.id} defaultRef={pipe.branches?.[0]} />}
 
         {!isNew && tab === 'runs' && (
           <Section title="Histórico">

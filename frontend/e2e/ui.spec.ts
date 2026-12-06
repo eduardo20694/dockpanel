@@ -8,6 +8,7 @@ async function mockApi(page: Page, opts?: { anonymous?: boolean }) {
   let gitEnabled = true
   let ciApproved = false
   let previewRemoved = false
+  let ciRolledBack = false
   const gitStatus = () => ({
     enabled: gitEnabled,
     pollSeconds: 300,
@@ -221,6 +222,65 @@ async function mockApi(page: Page, opts?: { anonymous?: boolean }) {
         previewRemoved = true
         return json({ id: 'prv_58', status: 'removed' })
       }
+      const dora = (overall: string) => ({
+        deploys: 18, failedDeploys: 1, deploysPerDay: 0.6, deploysPerWeek: 4.2, leadTimeP50Seconds: 5400, leadTimeP90Seconds: 20_000, leadTimeSamples: 17,
+        changeFailureRate: 0.055, recoveryP50Seconds: 140, recoveries: 1, unrecovered: 0,
+        frequencyLevel: 'high', leadTimeLevel: 'elite', failureLevel: 'high', recoveryLevel: 'elite', overall,
+      })
+      const entry = (id: string, n: number, commit: string, message: string, healthy = true, trigger = 'webhook') => ({
+        runId: id, number: n, commit, ref: 'main', message, author: 'Ana Costa', trigger, image: `ghcr.io/acme/loja:${commit.slice(0, 7)}`,
+        at: t(n === 11 ? 40 : 300), healthy, status: healthy ? 'success' : 'rolled_back',
+      })
+      if (p === '/api/cicd/metrics') {
+        const series = Array.from({ length: 30 }, (_, i) => ({ day: new Date(Date.now() - (29 - i) * 86_400_000).toISOString().slice(0, 10), runs: i % 3 + 1, failed: i === 20 ? 1 : 0, deploys: i % 2, failedDeploys: i === 20 ? 1 : 0 }))
+        return json({
+          days: Number(url.searchParams.get('days') || 30), since: t(43_200), pipelineId: url.searchParams.get('pipeline') || undefined, runs: 41, successRate: 0.9,
+          durationP50Seconds: 102, durationP95Seconds: 188, queueP50Seconds: 3, queueP95Seconds: 21, dora: dora('high'), previous: { ...dora('medium'), deploys: 11, leadTimeP50Seconds: 9000 }, series,
+          pipelines: [{ pipelineId: 'pipe_1', pipelineName: 'loja-web', runs: 41, success: 37, failed: 3, cancelled: 0, rolledBack: 1, successRate: 0.9, durationP50Seconds: 102, durationP95Seconds: 188, deploys: 18, leadTimeP50Seconds: 5400, changeFailureRate: 0.055, lastStatus: 'success', lastRunId: 'run_0' }],
+          slowSteps: [{ pipelineName: 'loja-web', step: 'imagem', kind: 'build', runs: 40, failures: 0, avgSeconds: 51, p95Seconds: 80 }],
+          failingSteps: [{ pipelineName: 'loja-web', step: 'testes', kind: 'run', runs: 41, failures: 2, avgSeconds: 44, p95Seconds: 60 }],
+          flaky: [{ pipelineId: 'pipe_1', pipelineName: 'loja-web', commit: 'a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0', ref: 'main', attempts: 2, failures: 1, failedSteps: ['testes'], lastRunId: 'run_0' }],
+          levels: { elite: 'várias vezes por dia', high: 'entre uma vez por dia e uma por semana', medium: 'entre uma vez por semana e uma por mês', low: 'menos de uma vez por mês' },
+        })
+      }
+      if (p === '/api/cicd/environments') {
+        const current = entry('run_0', 11, 'a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0', 'Corrige frete')
+        const previous = { ...entry('run_9', 9, 'c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2', 'Cupom no carrinho'), at: t(2000) }
+        return json([{
+          key: 'prod/compose/loja-web', pipelineId: 'pipe_1', pipelineName: 'loja-web', hostId: 'prod', type: 'compose', target: 'loja-web', status: 'healthy',
+          current, previous, lastAttempt: current, history: [current, entry('run_x', 10, '9f1c2ab7d0e4c8b1a2f3e4d5c6b7a8f9e0d1c2b3', 'Atualiza dependências', false), previous], deploys30d: 18,
+        }])
+      }
+      if (p === '/api/cicd/pipelines/pipe_1/rollback') {
+        ciRolledBack = true
+        return json({ run: { ...run('queued'), id: 'run_rb', number: 13, trigger: 'rollback' }, to: entry('run_9', 9, 'c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2', 'Cupom no carrinho'), reason: 'volta para a versão anterior' })
+      }
+      if (p === '/api/cicd/schedules') {
+        return json([{
+          id: 'sch_noturno', cron: '0 3 * * *', ref: 'main', timezone: 'America/Sao_Paulo', enabled: true, description: 'Suíte completa toda noite', vars: { SUITE: 'full' },
+          lastRunAt: t(600), lastRunId: 'run_0', createdAt: t(9000), pipelineId: 'pipe_1', pipelineName: 'loja-web', human: 'todo dia às 03:00 (America/Sao_Paulo)',
+          next: [new Date(Date.now() + 3_600_000 * 7).toISOString(), new Date(Date.now() + 3_600_000 * 31).toISOString()], lastStatus: 'success',
+        }])
+      }
+      if (p === '/api/cicd/runs/run_rb' && ciRolledBack) return json(run('running', { id: 'run_rb', number: 13, trigger: 'rollback', actor: 'ana@org.dev' }))
+      if (p === '/api/cicd/runs/run_rb/log') return json({ text: '', offset: 0, next: 0, size: 0, done: false, status: 'running' })
+      if (p === '/api/cicd/runs/run_x') return json({ ...history[2], steps: [...steps(false).slice(0, 3), { name: 'produção', kind: 'deploy', status: 'failed', startedAt: t(298), finishedAt: t(296), error: 'health check falhou' }], finishedAt: t(296) })
+      if (p === '/api/cicd/runs/run_x/log') {
+        const text = '[14:02:01] ▸ ━━ passo 4/4 · produção (deploy) ━━\nloja-web-1 exited with code 1\nError: Cannot find module \'pix-sdk\'\n[14:04:10] ▸ rollback automático: produção voltou para a106\n'
+        return json({ text: url.searchParams.get('offset') === '0' ? text : '', offset: 0, next: text.length, size: text.length, done: true, status: 'rolled_back' })
+      }
+      if (p === '/api/cicd/runs/run_x/diagnosis') {
+        return json({
+          runId: 'run_x', number: 10, pipelineId: 'pipe_1', pipelineName: 'loja-web', status: 'rolled_back', failed: true, stepIndex: 3,
+          step: { name: 'produção', kind: 'deploy', status: 'failed' }, category: 'saúde',
+          summary: 'O deploy subiu, mas o container não ficou saudável e a produção voltou sozinha para a versão anterior.',
+          hints: ['Rode a imagem nova localmente e veja por que ela encerra logo ao subir.', 'Confira se a dependência pix-sdk está no package.json.'],
+          errorLines: [{ n: 3, text: "Error: Cannot find module 'pix-sdk'" }], tail: [{ n: 2, text: 'loja-web-1 exited with code 1' }, { n: 3, text: "Error: Cannot find module 'pix-sdk'" }],
+          flaky: false, lastSuccess: { id: 'run_9', number: 9, commit: 'c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2', ref: 'main', status: 'success', finishedAt: t(2000) },
+          changes: [{ sha: '9f1c2ab7d0e4c8b1a2f3e4d5c6b7a8f9e0d1c2b3', short: '9f1c2ab', author: 'Ana Costa', date: t(310), subject: 'Atualiza dependências' }],
+          rolledBack: true, next: ['Corrigir e fazer push: a pipeline roda de novo sozinha.'],
+        })
+      }
       if (p === '/api/cicd/pipelines') return json([pipeline])
       if (p === '/api/cicd/pipelines/pipe_1') return json(pipeline)
       if (p === '/api/cicd/pipelines/pipe_1/spec') return json({ source: 'repo', path: '.dockpilot.yml', commit: pipeline.lastRun.commit, yaml: 'steps:\n  - name: testes\n    image: node:20-alpine\n    run: npm test\n', errors: [] })
@@ -318,6 +378,8 @@ const tour: [string, string, string][] = [
   ['/arquivos', 'Arquivos', 'files'],
   ['/cicd', 'CI/CD', 'cicd'],
   ['/cicd/runs/run_1', 'loja-web #12', 'cicd-run'],
+  ['/cicd/metrics', 'Métricas DORA', 'cicd-metrics'],
+  ['/cicd/runs/run_x', 'loja-web #10', 'cicd-diagnosis'],
   ['/cicd/pipelines/pipe_1', 'loja-web', 'cicd-pipeline'],
   ['/git', 'Repositórios', 'git'],
 ]
@@ -391,6 +453,18 @@ test('telas principais nos dois temas', async ({ page }) => {
   await expect(page.getByText('Nenhum preview no ar')).toBeVisible()
   await page.getByRole('button', { name: /Mostrar 1 removido/ }).click()
   await expect(page.getByText(/removido manualmente/)).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Entrega · últimos 30 dias' })).toBeVisible()
+  await expect(page.getByText('Suíte completa toda noite')).toBeVisible()
+  await page.getByRole('button', { name: 'Voltar versão' }).click()
+  await page.getByRole('button', { name: 'Voltar para #9' }).click()
+  await expect(page).toHaveURL(/\/cicd\/runs\/run_rb$/)
+  await page.goto('/cicd/metrics')
+  await expect(page.getByRole('heading', { name: 'Métricas DORA' })).toBeVisible()
+  await expect(page.getByText('1 falha(s) em 2')).toBeVisible()
+  await page.goto('/cicd/runs/run_x')
+  await expect(page.getByText('Diagnóstico', { exact: true })).toBeVisible()
+  await expect(page.getByText('produção preservada')).toBeVisible()
+  await expect(page.getByText('Atualiza dependências').first()).toBeVisible()
 
   await page.goto('/cicd/runs/run_1')
   await expect(page.getByText('passo testes ok em 48s')).toBeVisible()

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -79,7 +80,7 @@ func TestCICDToolsSDK(t *testing.T) {
 		t.Fatalf("pipeline: %s", out)
 	}
 	out, isErr, _ = callTool(t, c, "cicd_run", map[string]any{"pipeline": "app-ci"})
-	if isErr || !strings.Contains(out, `"status": "queued"`) || !strings.Contains(out, "cicd_run_status") {
+	if isErr || !strings.Contains(out, `"status": "queued"`) || !strings.Contains(out, "cicd_wait run_id=") {
 		t.Fatalf("run: %s", out)
 	}
 	out, isErr, _ = callTool(t, c, "cicd_runs", map[string]any{"pipeline": "app-ci", "status": "active"})
@@ -109,6 +110,73 @@ func TestCICDToolsSDK(t *testing.T) {
 	if out, isErr, _ = callTool(t, c, "cicd_preview_remove", map[string]any{"preview_id": "prv_nada"}); !isErr {
 		t.Fatalf("removeu preview inexistente: %s", out)
 	}
+
+	// DevOps: variáveis, agendamentos, métricas, ambientes, rollback,
+	// diagnóstico, logs, espera e apagar.
+	out, isErr, _ = callTool(t, c, "cicd_run", map[string]any{"pipeline": "app-ci", "vars": "TARGET=staging, SUITE=smoke"})
+	if isErr || !strings.Contains(out, `"TARGET": "staging"`) || !strings.Contains(out, "cicd_wait") {
+		t.Fatalf("run com vars: %s", out)
+	}
+	if out, isErr, _ = callTool(t, c, "cicd_run", map[string]any{"pipeline": "app-ci", "vars": map[string]any{"DOCKPILOT_SHA": "x"}}); !isErr {
+		t.Fatalf("aceitou variável reservada: %s", out)
+	}
+	out, isErr, _ = callTool(t, c, "cicd_schedule_save", map[string]any{"pipeline": "app-ci", "cron": "0 3 * * *", "timezone": "America/Sao_Paulo", "vars": `{"SUITE":"full"}`})
+	if isErr || !strings.Contains(out, "todo dia às 03:00") || !strings.Contains(out, `"proximas"`) {
+		t.Fatalf("agendar: %s", out)
+	}
+	var saved struct {
+		Schedule cicd.Schedule `json:"schedule"`
+	}
+	_ = json.Unmarshal([]byte(out), &saved)
+	if out, isErr, _ = callTool(t, c, "cicd_schedule_save", map[string]any{"pipeline": "app-ci", "cron": "*/2 * * * *"}); !isErr {
+		t.Fatalf("aceitou cron curto: %s", out)
+	}
+	out, isErr, _ = callTool(t, c, "cicd_schedules", nil)
+	if isErr || !strings.Contains(out, saved.Schedule.ID) || !strings.Contains(out, `"SUITE": "full"`) {
+		t.Fatalf("agendamentos: %s", out)
+	}
+	out, isErr, _ = callTool(t, c, "cicd_metrics", map[string]any{"pipeline": "app-ci", "days": 7})
+	if isErr || !strings.Contains(out, "Frequência de deploy") || !strings.Contains(out, `"runs": 2`) || strings.Contains(out, `"series"`) {
+		t.Fatalf("métricas: %s", out)
+	}
+	if out, _, _ = callTool(t, c, "cicd_metrics", map[string]any{"include_series": true}); !strings.Contains(out, `"series"`) {
+		t.Fatalf("série: %s", out)
+	}
+	if out, isErr, _ = callTool(t, c, "cicd_environments", nil); isErr || strings.TrimSpace(out) != "[]" {
+		t.Fatalf("ambientes: %s", out)
+	}
+	if out, isErr, _ = callTool(t, c, "cicd_rollback", map[string]any{"pipeline": "app-ci"}); !isErr || !strings.Contains(out, "nenhum deploy") {
+		t.Fatalf("rollback: %s", out)
+	}
+	if out, _, _ = callTool(t, c, "cicd_diagnose", map[string]any{"pipeline": "app-ci"}); !strings.Contains(out, "Tudo verde") {
+		t.Fatalf("diagnose: %s", out)
+	}
+	var queued []cicd.Run
+	out, _, _ = callTool(t, c, "cicd_runs", map[string]any{"pipeline": "app-ci"})
+	_ = json.Unmarshal([]byte(out), &queued)
+	if len(queued) == 0 {
+		t.Fatalf("runs: %s", out)
+	}
+	if out, isErr, _ = callTool(t, c, "cicd_logs", map[string]any{"run_id": queued[0].ID, "step": "checkout"}); isErr || !strings.Contains(out, "passo checkout") {
+		t.Fatalf("logs: %s", out)
+	}
+	out, isErr, _ = callTool(t, c, "cicd_wait", map[string]any{"run_id": queued[0].ID, "timeout_seconds": 1})
+	if isErr || !strings.Contains(out, "chame cicd_wait de novo") {
+		t.Fatalf("wait: %s", out)
+	}
+	if out, isErr, _ = callTool(t, c, "cicd_pipeline_delete", map[string]any{"pipeline": "app-ci", "confirm": false}); !isErr {
+		t.Fatalf("apagou sem confirmar: %s", out)
+	}
+	if out, isErr, _ = callTool(t, c, "cicd_pipeline_delete", map[string]any{"pipeline": "app-ci", "confirm": true}); !isErr || !strings.Contains(out, "andamento") {
+		t.Fatalf("apagou com execução na fila: %s", out)
+	}
+	if out, isErr, _ = callTool(t, c, "cicd_schedule_delete", map[string]any{"pipeline": "app-ci", "schedule_id": saved.Schedule.ID}); isErr {
+		t.Fatalf("apagar agendamento: %s", out)
+	}
+	out, isErr, _ = callTool(t, c, "cicd_pipeline_save", map[string]any{"pipeline": "app-ci", "enabled": "false"})
+	if isErr || !strings.Contains(out, `"enabled": false`) {
+		t.Fatalf("desligar: %s", out)
+	}
 }
 
 func TestScopedKeysCannotUseCICD(t *testing.T) {
@@ -130,6 +198,16 @@ func TestScopedKeysCannotUseCICD(t *testing.T) {
 	}
 	if apikey.AllowTool(viewer, "cicd_preview_remove") == nil || apikey.AllowTool(viewer, "cicd_previews") != nil {
 		t.Fatal("viewer e previews")
+	}
+	for _, tool := range []string{"cicd_rollback", "cicd_schedule_save", "cicd_schedule_delete", "cicd_pipeline_delete"} {
+		if apikey.AllowTool(viewer, tool) == nil || !apikey.IsMutating(tool) {
+			t.Errorf("viewer usou %s", tool)
+		}
+	}
+	for _, tool := range []string{"cicd_metrics", "cicd_environments", "cicd_diagnose", "cicd_logs", "cicd_wait", "cicd_schedules"} {
+		if apikey.AllowTool(viewer, tool) != nil || apikey.IsMutating(tool) {
+			t.Errorf("viewer não leu %s", tool)
+		}
 	}
 }
 

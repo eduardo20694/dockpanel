@@ -41,11 +41,21 @@ func (s *Server) cicdRoutes() {
 	r.Delete("/api/cicd/pipelines/{id}", s.cicdDeletePipeline)
 	r.Post("/api/cicd/pipelines/{id}/run", s.cicdRunPipeline)
 	r.Get("/api/cicd/pipelines/{id}/spec", s.cicdSpec)
+	r.Post("/api/cicd/pipelines/{id}/rollback", s.cicdRollback)
+	r.Post("/api/cicd/pipelines/{id}/schedules", s.cicdSaveSchedule)
+	r.Put("/api/cicd/pipelines/{id}/schedules/{sid}", s.cicdSaveSchedule)
+	r.Delete("/api/cicd/pipelines/{id}/schedules/{sid}", s.cicdDeleteSchedule)
+
+	r.Get("/api/cicd/metrics", s.cicdMetrics)
+	r.Get("/api/cicd/environments", s.cicdEnvironments)
+	r.Get("/api/cicd/schedules", s.cicdSchedules)
 
 	r.Get("/api/cicd/runs", s.cicdRuns)
 	r.Get("/api/cicd/runs/{id}", s.cicdRun)
 	r.Get("/api/cicd/runs/{id}/log", s.cicdLog)
 	r.Get("/api/cicd/runs/{id}/events", s.cicdRunEvents)
+	r.Get("/api/cicd/runs/{id}/lines", s.cicdRunLines)
+	r.Get("/api/cicd/runs/{id}/diagnosis", s.cicdDiagnosis)
 	r.Post("/api/cicd/runs/{id}/cancel", s.cicdCancel)
 	r.Post("/api/cicd/runs/{id}/approve", s.cicdApprove)
 	r.Post("/api/cicd/runs/{id}/retry", s.cicdRetry)
@@ -390,16 +400,17 @@ func (s *Server) cicdRunPipeline(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Ref     string `json:"ref"`
-		RefType string `json:"refType"`
-		Commit  string `json:"commit"`
+		Ref     string            `json:"ref"`
+		RefType string            `json:"refType"`
+		Commit  string            `json:"commit"`
+		Vars    map[string]string `json:"vars"`
 	}
 	if !decodeBody(w, r, &body) {
 		return
 	}
 	run, _, err := s.CICD.Enqueue(orgOf(r), cicd.Trigger{
 		PipelineID: chi.URLParam(r, "id"), Ref: body.Ref, RefType: body.RefType, Commit: body.Commit,
-		Trigger: "manual", Actor: actorOf(r),
+		Trigger: "manual", Actor: actorOf(r), Vars: body.Vars,
 	})
 	if err != nil {
 		cicdErr(w, err)
@@ -551,4 +562,103 @@ func (s *Server) cicdWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, res)
+}
+
+// --- DevOps: métricas, ambientes, rollback, agendamentos, diagnóstico -----
+
+func (s *Server) cicdMetrics(w http.ResponseWriter, r *http.Request) {
+	if !s.cicdReady(w) {
+		return
+	}
+	writeJSON(w, s.CICD.Metrics(orgOf(r), r.URL.Query().Get("pipeline"), queryInt(r, "days", 30)))
+}
+
+func (s *Server) cicdEnvironments(w http.ResponseWriter, r *http.Request) {
+	if !s.cicdReady(w) {
+		return
+	}
+	writeJSON(w, s.CICD.Environments(orgOf(r), r.URL.Query().Get("pipeline")))
+}
+
+func (s *Server) cicdRollback(w http.ResponseWriter, r *http.Request) {
+	if !s.cicdReady(w) {
+		return
+	}
+	var body struct {
+		RunID string `json:"runId"`
+	}
+	if !decodeBody(w, r, &body) {
+		return
+	}
+	res, err := s.CICD.Rollback(orgOf(r), chi.URLParam(r, "id"), body.RunID, actorOf(r))
+	if err != nil {
+		cicdErr(w, err)
+		return
+	}
+	writeJSON(w, res)
+}
+
+func (s *Server) cicdSchedules(w http.ResponseWriter, r *http.Request) {
+	if !s.cicdReady(w) {
+		return
+	}
+	list, err := s.CICD.Schedules(orgOf(r))
+	if err != nil {
+		cicdErr(w, err)
+		return
+	}
+	writeJSON(w, list)
+}
+
+func (s *Server) cicdSaveSchedule(w http.ResponseWriter, r *http.Request) {
+	if !s.cicdReady(w) {
+		return
+	}
+	var in cicd.ScheduleInput
+	if !decodeBody(w, r, &in) {
+		return
+	}
+	in.ID = chi.URLParam(r, "sid")
+	sc, err := s.CICD.SaveSchedule(orgOf(r), chi.URLParam(r, "id"), in)
+	if err != nil {
+		cicdErr(w, err)
+		return
+	}
+	writeJSON(w, sc)
+}
+
+func (s *Server) cicdDeleteSchedule(w http.ResponseWriter, r *http.Request) {
+	if !s.cicdReady(w) {
+		return
+	}
+	if err := s.CICD.DeleteSchedule(orgOf(r), chi.URLParam(r, "id"), chi.URLParam(r, "sid")); err != nil {
+		cicdErr(w, err)
+		return
+	}
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
+func (s *Server) cicdRunLines(w http.ResponseWriter, r *http.Request) {
+	if !s.cicdReady(w) {
+		return
+	}
+	q := r.URL.Query()
+	view, err := s.CICD.RunLog(orgOf(r), chi.URLParam(r, "id"), q.Get("step"), q.Get("grep"), queryInt(r, "context", 0), queryInt(r, "tail", 200))
+	if err != nil {
+		cicdErr(w, err)
+		return
+	}
+	writeJSON(w, view)
+}
+
+func (s *Server) cicdDiagnosis(w http.ResponseWriter, r *http.Request) {
+	if !s.cicdReady(w) {
+		return
+	}
+	d, err := s.CICD.Diagnose(r.Context(), orgOf(r), chi.URLParam(r, "id"))
+	if err != nil {
+		cicdErr(w, err)
+		return
+	}
+	writeJSON(w, d)
 }

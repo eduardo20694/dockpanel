@@ -99,11 +99,13 @@ type Pipeline struct {
 	ReportStatus    bool   `json:"reportStatus"`
 	Notify          bool   `json:"notify"`
 	// SecretsFrom names the vault group whose secrets become step variables.
-	SecretsFrom string            `json:"secretsFrom,omitempty"`
-	LastSeen    map[string]string `json:"lastSeen,omitempty"`
-	LastPollAt  time.Time         `json:"lastPollAt,omitempty"`
-	CreatedAt   time.Time         `json:"createdAt"`
-	UpdatedAt   time.Time         `json:"updatedAt"`
+	SecretsFrom string `json:"secretsFrom,omitempty"`
+	// Schedules run the pipeline on cron expressions.
+	Schedules  []Schedule        `json:"schedules,omitempty"`
+	LastSeen   map[string]string `json:"lastSeen,omitempty"`
+	LastPollAt time.Time         `json:"lastPollAt,omitempty"`
+	CreatedAt  time.Time         `json:"createdAt"`
+	UpdatedAt  time.Time         `json:"updatedAt"`
 }
 
 // PipelineView adds the latest run to a pipeline.
@@ -151,7 +153,9 @@ type Run struct {
 	Commit        string `json:"commit,omitempty"`
 	CommitMessage string `json:"commitMessage,omitempty"`
 	Author        string `json:"author,omitempty"`
-	PRNumber      int    `json:"prNumber,omitempty"`
+	// CommitAt is the commit's author date: the start of its lead time.
+	CommitAt time.Time `json:"commitAt,omitempty"`
+	PRNumber int       `json:"prNumber,omitempty"`
 	// Preview runs deploy a same-repository pull request to its own
 	// environment; BaseRef is the branch the PR targets.
 	Preview bool   `json:"preview,omitempty"`
@@ -160,22 +164,25 @@ type Run struct {
 	Actor   string `json:"actor,omitempty"`
 	Status  string `json:"status"`
 	// DeployOnly runs skip test and build steps: redeploy of an earlier run.
-	DeployOnly   bool           `json:"deployOnly,omitempty"`
-	SourceRunID  string         `json:"sourceRunId,omitempty"`
-	SpecSource   string         `json:"specSource,omitempty"`
-	Steps        []StepState    `json:"steps"`
-	Images       []string       `json:"images,omitempty"`
-	Deploys      []DeployRecord `json:"deploys,omitempty"`
-	Error        string         `json:"error,omitempty"`
-	ApprovedBy   string         `json:"approvedBy,omitempty"`
-	CancelledBy  string         `json:"cancelledBy,omitempty"`
-	CreatedAt    time.Time      `json:"createdAt"`
-	StartedAt    time.Time      `json:"startedAt,omitempty"`
-	FinishedAt   time.Time      `json:"finishedAt,omitempty"`
-	HeartbeatAt  time.Time      `json:"heartbeatAt,omitempty"`
-	Executor     string         `json:"executor,omitempty"`
-	HostID       string         `json:"hostId,omitempty"`
-	DurationSecs float64        `json:"durationSeconds,omitempty"`
+	DeployOnly  bool   `json:"deployOnly,omitempty"`
+	SourceRunID string `json:"sourceRunId,omitempty"`
+	// Vars are variables given to this run (manual run or schedule): step
+	// environment and {{var.NAME}}.
+	Vars         map[string]string `json:"vars,omitempty"`
+	SpecSource   string            `json:"specSource,omitempty"`
+	Steps        []StepState       `json:"steps"`
+	Images       []string          `json:"images,omitempty"`
+	Deploys      []DeployRecord    `json:"deploys,omitempty"`
+	Error        string            `json:"error,omitempty"`
+	ApprovedBy   string            `json:"approvedBy,omitempty"`
+	CancelledBy  string            `json:"cancelledBy,omitempty"`
+	CreatedAt    time.Time         `json:"createdAt"`
+	StartedAt    time.Time         `json:"startedAt,omitempty"`
+	FinishedAt   time.Time         `json:"finishedAt,omitempty"`
+	HeartbeatAt  time.Time         `json:"heartbeatAt,omitempty"`
+	Executor     string            `json:"executor,omitempty"`
+	HostID       string            `json:"hostId,omitempty"`
+	DurationSecs float64           `json:"durationSeconds,omitempty"`
 }
 
 // RunView is a run as the API returns it.
@@ -227,4 +234,5 @@ type Trigger struct {
 	// DeployOnly + SourceRunID redeploy what an earlier run built.
 	DeployOnly  bool
 	SourceRunID string
+	Vars        map[string]string
 }

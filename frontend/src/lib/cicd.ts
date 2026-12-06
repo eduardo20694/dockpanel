@@ -25,7 +25,46 @@ export const triggerLabel: Record<string, string> = {
   poll: 'polling',
   retry: 'nova tentativa',
   redeploy: 'redeploy',
+  rollback: 'rollback',
+  schedule: 'agendamento',
   mcp: 'MCP',
+}
+
+export const doraLevelLabel: Record<string, string> = {
+  elite: 'elite',
+  high: 'alto',
+  medium: 'médio',
+  low: 'baixo',
+  '': 'sem dados',
+}
+
+/** Long durations (lead time, recovery) the way people say them. */
+export function humanSpan(seconds?: number): string {
+  if (!seconds || seconds <= 0) return '—'
+  if (seconds < 60) return `${Math.round(seconds)} s`
+  if (seconds < 3600) return `${Math.round(seconds / 60)} min`
+  if (seconds < 48 * 3600) return `${(seconds / 3600).toFixed(seconds < 36000 ? 1 : 0)} h`
+  return `${(seconds / 86400).toFixed(1)} dias`
+}
+
+/** "A=1" lines (or commas) to variables; returns an error message on bad input. */
+export function parseVars(text: string): { vars: Record<string, string>; error: string } {
+  const vars: Record<string, string> = {}
+  const sep = text.includes('\n') ? '\n' : ','
+  for (const raw of text.split(sep)) {
+    const item = raw.trim()
+    if (!item) continue
+    const i = item.indexOf('=')
+    if (i <= 0) return { vars, error: `“${item}” precisa de NOME=valor` }
+    const k = item.slice(0, i).trim()
+    if (!/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(k)) return { vars, error: `nome inválido: ${k}` }
+    vars[k] = item.slice(i + 1).trim()
+  }
+  return { vars, error: '' }
+}
+
+export function varsText(vars?: Record<string, string>): string {
+  return Object.entries(vars || {}).map(([k, v]) => `${k}=${v}`).join('\n')
 }
 
 export type Tone = 'ok' | 'bad' | 'warn' | 'live' | 'idle'

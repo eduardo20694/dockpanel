@@ -8,6 +8,8 @@ import { ago, duration, elapsed, isActive, refLabel, shortSha, triggerLabel } fr
 import { LoadingState, BackendError } from '../components/BackendState'
 import { useRunFeed } from '../lib/useRunFeed'
 import { PreviewLinks } from '../components/PreviewList'
+import { DiagnosisCard } from '../components/devops'
+import type { Diagnosis } from '../api/cicdTypes'
 
 export default function CIRunPage() {
   const { id = '' } = useParams()
@@ -19,6 +21,19 @@ export default function CIRunPage() {
   const [now, setNow] = useState(Date.now())
   const logRef = useRef<HTMLDivElement>(null)
   const stick = useRef(true)
+  const [diag, setDiag] = useState<Diagnosis | null>(null)
+  const failed = run?.status === 'failed' || run?.status === 'rolled_back'
+
+  // Once a run fails, explain why (step, error lines, likely cause, what changed).
+  useEffect(() => {
+    setDiag(null)
+    if (!failed || !run) return
+    let stop = false
+    api.cicd.diagnosis(run.id).then((d) => !stop && setDiag(d)).catch(() => {})
+    return () => {
+      stop = true
+    }
+  }, [failed, run?.id, logDone])
 
   useEffect(() => {
     if (!run || !isActive(run)) return
@@ -104,11 +119,12 @@ export default function CIRunPage() {
             </span>
           </div>
         )}
-        {run.error && !active && (
+        {run.error && !active && !diag && (
           <div className={run.status === 'rolled_back' ? 'alert-warning mb-6' : run.status === 'cancelled' ? 'alert-info mb-6' : 'alert-danger mb-6'}>
             <span className="font-mono text-[13px] break-all">{run.error}</span>
           </div>
         )}
+        {diag && diag.failed && <DiagnosisCard d={diag} onRetry={() => act('retry')} onJump={jumpTo} />}
 
         <div className="run-meta mb-8">
           <Meta
@@ -118,6 +134,9 @@ export default function CIRunPage() {
                 <span className="ref-chip">{refLabel(run)}</span>
                 {run.baseRef && <span className="ref-chip">→ {run.baseRef}</span>}
                 {run.preview && <span className="ref-chip ref-chip-host" title="Este PR sobe num ambiente próprio, separado de produção">preview</span>}
+                {Object.entries(run.vars || {}).map(([k, v]) => (
+                  <span key={k} className="ref-chip" title="Variável desta execução">{k}={v.length > 24 ? `${v.slice(0, 24)}…` : v}</span>
+                ))}
               </span>
             }
           />

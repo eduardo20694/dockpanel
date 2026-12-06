@@ -135,11 +135,12 @@ func registerCICDTools(s *server.MCPServer, ci *cicd.Service) {
 	})
 
 	s.AddTool(mcp.NewTool("cicd_run",
-		mcp.WithDescription("Coloca uma pipeline na fila: clona o commit, roda os passos (testes em container, docker build/push) e faz o deploy no Docker (compose) ou no Swarm (stack/service), com rollback automático se o deploy não ficar saudável. Sem ref usa a branch padrão. Acompanhe com cicd_run_status."),
+		mcp.WithDescription("Coloca uma pipeline na fila: clona o commit, roda os passos (testes em container, docker build/push) e faz o deploy no Docker (compose) ou no Swarm (stack/service), com rollback automático se o deploy não ficar saudável. Sem ref usa a branch padrão. Espere o fim com cicd_wait."),
 		mcp.WithString("pipeline", mcp.Required(), mcp.Description("id ou nome")),
 		mcp.WithString("ref", mcp.Description("branch ou tag")),
 		mcp.WithString("ref_type", mcp.Description("branch (padrão) ou tag")),
 		mcp.WithString("commit", mcp.Description("commit exato (opcional)")),
+		mcp.WithString("vars", mcp.Description("variáveis desta execução, viram ambiente dos passos e {{var.NOME}}: NOME=valor, NOME2=valor ou objeto JSON. Não use para segredos (ficam visíveis na execução); segredos vão no cofre.")),
 	), func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		if err := ensureWritable(); err != nil {
 			return fail(err)
@@ -149,14 +150,18 @@ func registerCICDTools(s *server.MCPServer, ci *cicd.Service) {
 		if err != nil {
 			return fail(err)
 		}
+		vars, err := toolVars(req)
+		if err != nil {
+			return fail(err)
+		}
 		run, _, err := ci.Enqueue(org, cicd.Trigger{
 			PipelineID: p.ID, Ref: req.GetString("ref", ""), RefType: req.GetString("ref_type", ""),
-			Commit: req.GetString("commit", ""), Trigger: "mcp", Actor: actor,
+			Commit: req.GetString("commit", ""), Trigger: "mcp", Actor: actor, Vars: vars,
 		})
 		if err != nil {
 			return fail(err)
 		}
-		return text(map[string]any{"run": run, "next": "cicd_run_status run_id=" + run.ID}), nil
+		return text(map[string]any{"run": run, "next": "cicd_wait run_id=" + run.ID}), nil
 	})
 
 	for _, act := range []struct{ name, desc string }{
@@ -269,6 +274,7 @@ func registerCICDTools(s *server.MCPServer, ci *cicd.Service) {
 		mcp.WithDescription("Cria ou edita uma pipeline. Os passos vêm do .dockpilot.yml do repositório; spec_yaml é o reserva do painel. branches separadas por vírgula; vazio mantém."),
 		mcp.WithString("pipeline", mcp.Description("id ou nome para editar; vazio cria")),
 		mcp.WithString("name"), mcp.WithString("repo", mcp.Description("id ou nome do repositório (git_repos)")),
+		mcp.WithString("enabled", mcp.Description("true ou false: desligada não dispara por push, polling nem agendamento")),
 		mcp.WithString("branches"), mcp.WithString("tags", mcp.Description("glob de tags, ex. v*")),
 		mcp.WithString("host_id"), mcp.WithString("spec_yaml"),
 		mcp.WithString("require_approval", mcp.Description("true ou false")),
@@ -308,6 +314,7 @@ func registerCICDTools(s *server.MCPServer, ci *cicd.Service) {
 			}
 			return nil
 		}
+		in.Enabled = boolean("enabled")
 		in.Tags, in.HostID, in.SpecYAML = str("tags"), str("host_id"), str("spec_yaml")
 		in.RequireApproval, in.AutoRollback, in.PullRequests = boolean("require_approval"), boolean("auto_rollback"), boolean("pull_requests")
 		if _, ok := req.GetArguments()["poll_seconds"]; ok {
@@ -336,6 +343,8 @@ func registerCICDTools(s *server.MCPServer, ci *cicd.Service) {
 		}
 		return text(out), nil
 	})
+
+	registerCICDDevOpsTools(s, ci, pipelineOf)
 
 	s.AddTool(mcp.NewTool("git_repos",
 		mcp.WithDescription("Lista os repositórios git cadastrados (url, provedor, branch padrão, se há credencial, caminho do webhook). Credenciais nunca são devolvidas."),

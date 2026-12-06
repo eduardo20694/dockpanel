@@ -1,7 +1,7 @@
 import type { ContainerSummary, ImageSummary, VolumeSummary, NetworkSummary, NetworkInspect, StatFrame } from '../types'
 import { prefGet } from '../lib/prefs'
 import type { SwarmCluster } from './swarmTypes'
-import type { CIOverview, CIRun, GitCommit, GitRepo, LogChunk, Pipeline, PipelineInput, PipelineSuggestion, PreviewEnv, RemoteRef, RepoInput, SpecPreview, TreeEntry, ValidateResult } from './cicdTypes'
+import type { CIEnvironment, CIMetrics, CIOverview, CIRun, Diagnosis, GitCommit, GitRepo, LogChunk, Pipeline, PipelineInput, PipelineSuggestion, PreviewEnv, RemoteRef, RepoInput, RollbackResult, Schedule, ScheduleInput, ScheduleView, SpecPreview, TreeEntry, ValidateResult } from './cicdTypes'
 
 const BASE = '/api'
 
@@ -308,7 +308,7 @@ export const api = {
     createPipeline: (body: PipelineInput) => request<Pipeline>('/cicd/pipelines', { method: 'POST', body: JSON.stringify(body) }),
     updatePipeline: (id: string, body: PipelineInput) => request<Pipeline>(`/cicd/pipelines/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
     deletePipeline: (id: string) => request(`/cicd/pipelines/${id}`, { method: 'DELETE' }),
-    run: (id: string, body: { ref?: string; refType?: string; commit?: string } = {}) =>
+    run: (id: string, body: { ref?: string; refType?: string; commit?: string; vars?: Record<string, string> } = {}) =>
       request<CIRun>(`/cicd/pipelines/${id}/run`, { method: 'POST', body: JSON.stringify(body) }),
     spec: (id: string, ref = '') => request<SpecPreview>(`/cicd/pipelines/${id}/spec${ref ? `?ref=${encodeURIComponent(ref)}` : ''}`),
     runs: (opts: { pipeline?: string; status?: string; limit?: number } = {}) => {
@@ -326,6 +326,16 @@ export const api = {
     redeploy: (id: string) => request<CIRun>(`/cicd/runs/${id}/redeploy`, { method: 'POST', body: '{}' }),
     previews: () => request<PreviewEnv[]>('/cicd/previews'),
     removePreview: (id: string) => request<PreviewEnv>(`/cicd/previews/${id}`, { method: 'DELETE' }),
+    metrics: (days = 30, pipeline = '') =>
+      request<CIMetrics>(`/cicd/metrics?${new URLSearchParams({ days: String(days), ...(pipeline ? { pipeline } : {}) })}`),
+    environments: (pipeline = '') => request<CIEnvironment[]>(`/cicd/environments${pipeline ? `?pipeline=${encodeURIComponent(pipeline)}` : ''}`),
+    rollback: (pipelineId: string, runId = '') =>
+      request<RollbackResult>(`/cicd/pipelines/${pipelineId}/rollback`, { method: 'POST', body: JSON.stringify(runId ? { runId } : {}) }),
+    schedules: () => request<ScheduleView[]>('/cicd/schedules'),
+    saveSchedule: (pipelineId: string, body: ScheduleInput, id = '') =>
+      request<Schedule>(`/cicd/pipelines/${pipelineId}/schedules${id ? `/${id}` : ''}`, { method: id ? 'PUT' : 'POST', body: JSON.stringify(body) }),
+    deleteSchedule: (pipelineId: string, id: string) => request(`/cicd/pipelines/${pipelineId}/schedules/${id}`, { method: 'DELETE' }),
+    diagnosis: (id: string) => request<Diagnosis>(`/cicd/runs/${id}/diagnosis`),
   },
 }
 

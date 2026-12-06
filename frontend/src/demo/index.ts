@@ -2,7 +2,7 @@
 // Go backend and no Docker. Only a build with VITE_DEMO=1 loads this file
 // (the Vercel preview); the real product never does.
 
-import type { CIRun, GitRepo, Pipeline, PreviewEnv, StepState } from '../api/cicdTypes'
+import type { CIEnvironment, CIMetrics, CIRun, DayStat, DeployEntry, Diagnosis, GitRepo, Pipeline, PreviewEnv, ScheduleView, StepState } from '../api/cicdTypes'
 import { logText, snapshot, type SimRun } from './sim'
 import { readSteps } from '../lib/specLite'
 
@@ -167,7 +167,7 @@ const repos: GitRepo[] = [
   { id: 'repo_3', orgId: 'default', name: 'acme/site', url: 'https://git.acme.dev/web/site.git', provider: 'gitea', defaultBranch: 'main', credentialSet: false, credentialEncrypted: false, webhookPath: '/api/cicd/webhook/repo_3', webhookSecretSet: true, createdAt: ago(40000), updatedAt: ago(2000), lastFetchAt: ago(120) },
 ]
 const pipelines: Pipeline[] = [
-  { id: 'pipe_1', orgId: 'default', name: 'loja-web', repoId: 'repo_1', enabled: true, hostId: 'prod', branches: ['main', 'release/*'], tags: 'v*', pullRequests: true, previews: true, previewBaseUrl: 'https://preview.acme.dev', previewTtlHours: 168, pollSeconds: 0, configPath: '.dockpilot.yml', requireApproval: true, autoRollback: true, reportStatus: true, notify: true, secretsFrom: 'ci-loja-web', createdAt: ago(90000), updatedAt: ago(60), repoName: 'acme/loja', repoUrl: 'https://github.com/acme/loja.git' },
+  { id: 'pipe_1', orgId: 'default', name: 'loja-web', repoId: 'repo_1', enabled: true, hostId: 'prod', branches: ['main', 'release/*'], tags: 'v*', pullRequests: true, previews: true, previewBaseUrl: 'https://preview.acme.dev', previewTtlHours: 168, pollSeconds: 0, configPath: '.dockpilot.yml', requireApproval: true, autoRollback: true, reportStatus: true, notify: true, secretsFrom: 'ci-loja-web', schedules: [{ id: 'sch_noturno', cron: '0 3 * * *', enabled: true, createdAt: ago(40000) }], createdAt: ago(90000), updatedAt: ago(60), repoName: 'acme/loja', repoUrl: 'https://github.com/acme/loja.git' },
   { id: 'pipe_2', orgId: 'default', name: 'pagamentos', repoId: 'repo_2', enabled: true, hostId: 'swarm', branches: ['main'], tags: '', pullRequests: true, pollSeconds: 0, configPath: '.dockpilot.yml', requireApproval: false, autoRollback: true, reportStatus: true, notify: true, secretsFrom: 'ci-pagamentos', createdAt: ago(80000), updatedAt: ago(300), repoName: 'acme/pagamentos', repoUrl: 'git@gitlab.com:acme/pagamentos.git' },
   { id: 'pipe_3', orgId: 'default', name: 'site', repoId: 'repo_3', enabled: true, hostId: 'filial', branches: ['main'], tags: '', pullRequests: false, pollSeconds: 300, configPath: '.dockpilot.yml', requireApproval: false, autoRollback: true, reportStatus: false, notify: false, createdAt: ago(40000), updatedAt: ago(2000), repoName: 'acme/site', repoUrl: 'https://git.acme.dev/web/site.git' },
 ]
@@ -196,7 +196,7 @@ function simBase(p: Pipeline, id: string, number: number, commit: (typeof commit
     hostId: p.hostId, executor: 'docker', specSource: 'repo', ...extra,
   }
 }
-function addSim(p: Pipeline, opts: { commit?: (typeof commits)[number]; trigger: string; startMs?: number; deployOnly?: boolean; sourceRunId?: string; ref?: string; id?: string; number?: number }) {
+function addSim(p: Pipeline, opts: { commit?: (typeof commits)[number]; trigger: string; startMs?: number; deployOnly?: boolean; sourceRunId?: string; ref?: string; id?: string; number?: number; vars?: Record<string, string> }) {
   const number = opts.number ?? nextNumber(p.id)
   const id = opts.id ?? `run_${p.id}_${number}`
   const commit = opts.commit || commits[0]
@@ -207,6 +207,7 @@ function addSim(p: Pipeline, opts: { commit?: (typeof commits)[number]; trigger:
     deployOnly: opts.deployOnly,
     sourceRunId: opts.sourceRunId,
     ref: opts.ref || 'main',
+    vars: opts.vars && Object.keys(opts.vars).length ? opts.vars : undefined,
   })
   const sim: SimRun = {
     base,
@@ -780,12 +781,21 @@ function cicd(p: string, method: string, url: URL, body: Body): unknown {
     if (sub === 'spec') return { source: pipe.specYaml ? 'painel' : 'repo', path: pipe.configPath, commit: commits[0].sha, yaml: pipe.specYaml || SPEC, errors: [] }
     if (sub === 'run') {
       const commit = commits.find((c) => body.commit && c.sha.startsWith(body.commit)) || commits[0]
-      return snapshot(addSim(pipe, { trigger: 'manual', commit, ref: body.ref || 'main' }))
+      return snapshot(addSim(pipe, { trigger: 'manual', commit, ref: body.ref || 'main', vars: body.vars }))
     }
+    if (sub === 'rollback') return demoRollback(pipe)
+    const sm = sub.match(/^schedules(?:\/([^/]+))?$/)
+    if (sm) return demoSaveSchedule(pipe, method, sm[1] || '', body)
     return {}
   }
 
   if (p === '/previews') return previews
+  if (p === '/metrics') return demoMetrics(Number(url.searchParams.get('days')) || 30, url.searchParams.get('pipeline') || '')
+  if (p === '/environments') {
+    const pipeline = url.searchParams.get('pipeline')
+    return demoEnvironments().filter((e) => !pipeline || e.pipelineId === pipeline)
+  }
+  if (p === '/schedules') return demoSchedules()
   m = p.match(/^\/previews\/([^/]+)$/)
   if (m && method === 'DELETE') {
     const prv = previews.find((x) => x.id === m![1])
@@ -825,11 +835,214 @@ function cicd(p: string, method: string, url: URL, body: Body): unknown {
     }
     const pipe = pipelines.find((x) => x.id === run.pipelineId) || pipelines[0]
     const commit = commits.find((c) => c.sha === run.commit) || commits[0]
-    if (sub === 'retry') return snapshot(addSim(pipe, { trigger: 'retry', commit, sourceRunId: id }))
+    if (sub === 'diagnosis') return demoDiagnosis(run)
+    if (sub === 'retry') return snapshot(addSim(pipe, { trigger: 'retry', commit, sourceRunId: id, vars: run.vars }))
     if (sub === 'redeploy') return snapshot(addSim(pipe, { trigger: 'redeploy', commit, sourceRunId: id, deployOnly: true }))
     return run
   }
   return {}
+}
+
+// ── DevOps: métricas DORA, ambientes, agendamentos, diagnóstico ─────────────
+/** Deterministic noise so the demo charts look the same on every visit. */
+function noise(i: number) {
+  const x = Math.sin(i * 12.9898) * 43758.5453
+  return x - Math.floor(x)
+}
+
+function demoMetrics(days: number, pipeline: string): CIMetrics {
+  const share = pipeline === 'pipe_1' ? 0.5 : pipeline === 'pipe_2' ? 0.35 : pipeline === 'pipe_3' ? 0.15 : 1
+  const series: DayStat[] = []
+  let deploys = 0
+  let failed = 0
+  let runs = 0
+  for (let d = days; d >= 0; d--) {
+    const date = new Date(now() - d * 86_400_000)
+    const weekend = date.getDay() === 0 || date.getDay() === 6
+    const base = weekend ? 0.3 : 2.2
+    const ok = Math.round(base * share * (0.5 + noise(d + days) * 1.3))
+    const bad = !weekend && noise(d * 7 + 3) > (share < 1 ? 0.95 : 0.88) ? 1 : 0
+    const r = ok + bad + Math.round((weekend ? 1 : 4) * share * noise(d * 3 + 1))
+    series.push({ day: date.toISOString().slice(0, 10), runs: r, failed: bad + (noise(d * 5) > 0.85 ? 1 : 0), deploys: ok, failedDeploys: bad })
+    deploys += ok
+    failed += bad
+    runs += r
+  }
+  const cfr = deploys + failed ? failed / (deploys + failed) : 0
+  const dora = {
+    deploys, failedDeploys: failed, deploysPerDay: deploys / days, deploysPerWeek: (deploys / days) * 7,
+    leadTimeP50Seconds: 3.2 * 3600 * (pipeline === 'pipe_3' ? 4 : 1), leadTimeP90Seconds: 19 * 3600, leadTimeSamples: deploys,
+    changeFailureRate: cfr, recoveryP50Seconds: 4 * 60, recoveries: failed, unrecovered: 0,
+    frequencyLevel: deploys / days >= 1 ? 'elite' : deploys / days >= 1 / 7 ? 'high' : 'medium',
+    leadTimeLevel: pipeline === 'pipe_3' ? 'high' : 'elite', failureLevel: cfr <= 0.05 ? 'elite' : cfr <= 0.1 ? 'high' : cfr <= 0.15 ? 'medium' : 'low',
+    recoveryLevel: 'elite', overall: '',
+  } as CIMetrics['dora']
+  const rank: Record<string, number> = { elite: 4, high: 3, medium: 2, low: 1 }
+  dora.overall = [dora.frequencyLevel, dora.leadTimeLevel, dora.failureLevel, dora.recoveryLevel].sort((a, b) => rank[a] - rank[b])[0]
+  const previous = { ...dora, deploys: Math.round(deploys * 0.78), deploysPerDay: (deploys * 0.78) / days, deploysPerWeek: ((deploys * 0.78) / days) * 7, leadTimeP50Seconds: dora.leadTimeP50Seconds * 1.6, changeFailureRate: Math.min(1, cfr * 1.5 + 0.02), recoveryP50Seconds: 11 * 60 }
+  const pipeStats = [
+    { pipelineId: 'pipe_1', pipelineName: 'loja-web', share: 0.5, dur: 96, lead: 3.2, lastStatus: 'waiting_approval', lastRunId: 'run_1' },
+    { pipelineId: 'pipe_2', pipelineName: 'pagamentos', share: 0.35, dur: 66, lead: 2.1, lastStatus: 'success', lastRunId: 'run_p9' },
+    { pipelineId: 'pipe_3', pipelineName: 'site', share: 0.15, dur: 50, lead: 12.8, lastStatus: 'success', lastRunId: 'run_s4' },
+  ]
+    .filter((x) => !pipeline || x.pipelineId === pipeline)
+    .map((x) => {
+      const r = Math.round((runs * x.share) / share)
+      const f = Math.round(r * (x.pipelineId === 'pipe_2' ? 0.09 : 0.05))
+      return {
+        pipelineId: x.pipelineId, pipelineName: x.pipelineName, runs: r, success: r - f, failed: f, cancelled: 0, rolledBack: x.pipelineId === 'pipe_1' ? 1 : 0,
+        successRate: (r - f) / Math.max(1, r), durationP50Seconds: x.dur, durationP95Seconds: x.dur * 1.8, deploys: Math.round((deploys * x.share) / share),
+        leadTimeP50Seconds: x.lead * 3600, changeFailureRate: x.pipelineId === 'pipe_1' ? 0.04 : x.pipelineId === 'pipe_2' ? 0.08 : 0, lastStatus: x.lastStatus as CIRun['status'], lastRunId: x.lastRunId,
+      }
+    })
+  const allSteps = [
+    { pipelineName: 'loja-web', step: 'testes', kind: 'run', runs: 84, failures: 3, avgSeconds: 43, p95Seconds: 71 },
+    { pipelineName: 'loja-web', step: 'imagem', kind: 'build', runs: 81, failures: 0, avgSeconds: 34, p95Seconds: 58 },
+    { pipelineName: 'pagamentos', step: 'testes', kind: 'run', runs: 61, failures: 6, avgSeconds: 29, p95Seconds: 52 },
+    { pipelineName: 'pagamentos', step: 'deploy', kind: 'deploy', runs: 55, failures: 2, avgSeconds: 18, p95Seconds: 40 },
+    { pipelineName: 'loja-web', step: 'deploy', kind: 'deploy', runs: 40, failures: 1, avgSeconds: 21, p95Seconds: 47 },
+    { pipelineName: 'site', step: 'build', kind: 'build', runs: 22, failures: 0, avgSeconds: 26, p95Seconds: 31 },
+  ].filter((x) => !pipeline || pipeStats.some((p) => p.pipelineName === x.pipelineName))
+  return {
+    days, since: new Date(now() - days * 86_400_000).toISOString(), pipelineId: pipeline || undefined, runs,
+    successRate: 0.93, durationP50Seconds: 78, durationP95Seconds: 141, queueP50Seconds: 3, queueP95Seconds: 19,
+    dora, previous, series, pipelines: pipeStats,
+    slowSteps: [...allSteps].sort((a, b) => b.avgSeconds - a.avgSeconds).slice(0, 5),
+    failingSteps: allSteps.filter((x) => x.failures > 0).sort((a, b) => b.failures - a.failures),
+    flaky: pipeline && pipeline !== 'pipe_2' ? [] : [{ pipelineId: 'pipe_2', pipelineName: 'pagamentos', commit: commits[3].sha, ref: 'main', attempts: 3, failures: 2, failedSteps: ['testes'], lastRunId: 'run_p8' }],
+    levels: {
+      elite: 'deploy várias vezes ao dia, lead time < 1 dia, falha ≤ 5%, recupera < 1 h',
+      high: 'deploy pelo menos 1×/semana, lead time < 1 semana, falha ≤ 10%, recupera < 1 dia',
+      medium: 'deploy pelo menos 1×/mês, lead time < 1 mês, falha ≤ 15%, recupera < 1 semana',
+      low: 'abaixo disso',
+    },
+  }
+}
+
+function entryOf(r: CIRun, healthy = true): DeployEntry {
+  return {
+    runId: r.id, number: r.number, commit: r.commit || '', ref: r.ref, message: r.commitMessage, author: r.author, actor: r.actor, trigger: r.trigger,
+    image: r.images?.[0], at: r.finishedAt || r.createdAt, healthy, status: r.status,
+  }
+}
+const rollbacks: Record<string, DeployEntry> = {}
+function demoEnvironments(): CIEnvironment[] {
+  const find = (id: string) => history.find((r) => r.id === id)!
+  const env = (pipe: Pipeline, type: string, target: string, ids: string[], deploys30d: number): CIEnvironment => {
+    const hist = ids.map(find).map((r) => entryOf(r, r.status === 'success'))
+    const live = rollbacks[pipe.id] ? [rollbacks[pipe.id], ...hist] : hist
+    const good = live.filter((h) => h.healthy)
+    const prev = good.find((h) => h.commit !== good[0]?.commit)
+    return {
+      key: `${pipe.id}/${pipe.hostId}/${type}/${target}`, pipelineId: pipe.id, pipelineName: pipe.name, hostId: pipe.hostId, type, target,
+      status: live[0]?.healthy ? 'healthy' : live[0]?.status === 'rolled_back' ? 'rolled_back' : 'failed',
+      current: good[0], previous: prev, lastAttempt: live[0], history: live, deploys30d,
+    }
+  }
+  return [
+    env(pipelines[0], 'compose', 'loja-web', ['run_0', 'run_x', 'run_9', 'run_8'], 23),
+    env(pipelines[1], 'stack', 'pagamentos', ['run_p9', 'run_p8', 'run_p6'], 16),
+    env(pipelines[2], 'compose', 'site', ['run_s4', 'run_s3'], 7),
+  ]
+}
+function demoRollback(pipe: Pipeline) {
+  const e = demoEnvironments().find((x) => x.pipelineId === pipe.id)
+  if (!e?.previous) throw new DemoError(400, 'não há versão anterior boa para voltar; escolha uma execução com to_run_id')
+  const to = e.previous
+  const commit = commits.find((c) => c.sha === to.commit) || commits[1]
+  const sim = addSim(pipe, { trigger: 'rollback', commit, sourceRunId: to.runId, deployOnly: true })
+  sim.base.commitMessage = to.message
+  const run = snapshot(sim)
+  rollbacks[pipe.id] = { ...entryOf(run), healthy: true, status: 'success', at: new Date().toISOString() }
+  return { run, from: e.current, to, reason: `troca a versão no ar (#${e.current?.number}) pela anterior (#${to.number})` }
+}
+
+function nextRuns(cron: string, n = 3): string[] {
+  const [mi, h, , , dow] = cron.split(' ')
+  const out: string[] = []
+  const days = dow === '*' ? null : dow === '1-5' ? [1, 2, 3, 4, 5] : dow.split(',').map(Number)
+  const t = new Date()
+  for (let i = 0; i < 400 && out.length < n; i++) {
+    const c = new Date(t.getFullYear(), t.getMonth(), t.getDate() + Math.floor(i / 24), h === '*' ? i % 24 : Number(h), mi.startsWith('*/') ? 0 : Number(mi))
+    if (h !== '*' && i % 24 !== 0) continue
+    if (c.getTime() <= Date.now()) continue
+    if (days && !days.includes(c.getDay())) continue
+    out.push(c.toISOString())
+  }
+  return out
+}
+const humanOf: Record<string, string> = {
+  '0 3 * * *': 'todo dia às 03:00', '0 9 * * 1-5': 'dias úteis às 09:00', '0 6 * * 1': 'toda seg às 06:00', '0 * * * *': 'a cada hora, no minuto 0',
+  '*/30 * * * *': 'a cada 30 min', '0 4 1 * *': 'todo dia 1 do mês às 04:00',
+}
+const schedules: ScheduleView[] = [
+  { id: 'sch_noturno', pipelineId: 'pipe_1', pipelineName: 'loja-web', cron: '0 3 * * *', timezone: 'America/Sao_Paulo', ref: 'main', enabled: true, description: 'build noturno com testes e2e', vars: { SUITE: 'e2e' }, human: 'todo dia às 03:00 (America/Sao_Paulo)', next: [], lastRunId: 'run_9', lastStatus: 'success', lastRunAt: ago(900), createdAt: ago(40000) },
+  { id: 'sch_smoke', pipelineId: 'pipe_2', pipelineName: 'pagamentos', cron: '0 9 * * 1-5', timezone: 'America/Sao_Paulo', ref: 'main', enabled: true, description: 'teste de fumaça do PSP', vars: { TARGET: 'sandbox' }, human: 'dias úteis às 09:00 (America/Sao_Paulo)', next: [], lastRunId: 'run_p6', lastStatus: 'success', lastRunAt: ago(2100), createdAt: ago(30000) },
+  { id: 'sch_base', pipelineId: 'pipe_3', pipelineName: 'site', cron: '0 6 * * 1', timezone: 'America/Sao_Paulo', ref: 'main', enabled: false, description: 'atualiza a imagem base', human: 'toda seg às 06:00 (America/Sao_Paulo)', next: [], createdAt: ago(20000) },
+]
+function demoSchedules(): ScheduleView[] {
+  return schedules.map((s) => ({ ...s, next: s.enabled ? nextRuns(s.cron) : [] }))
+}
+function demoSaveSchedule(pipe: Pipeline, method: string, id: string, body: Body) {
+  if (method === 'DELETE') {
+    const i = schedules.findIndex((s) => s.id === id)
+    if (i < 0) throw new DemoError(404, 'agendamento não encontrado')
+    schedules.splice(i, 1)
+    return { ok: true }
+  }
+  const cron = String(body.cron || '').trim().split(/\s+/).join(' ')
+  if (cron.split(' ').length !== 5 && !cron.startsWith('@')) throw new DemoError(400, 'cron precisa de 5 campos: minuto hora dia mês dia-da-semana (ex.: 0 3 * * *)')
+  if (cron.startsWith('* ') || /^\*\/[1-4] /.test(cron)) throw new DemoError(400, 'cron dispara a cada 1m0s; o mínimo é 5m0s')
+  const tz = String(body.timezone || '')
+  const data = {
+    cron, timezone: tz, ref: body.ref || '', description: body.description || '', vars: body.vars && Object.keys(body.vars).length ? body.vars : undefined,
+    enabled: body.enabled ?? true, human: (humanOf[cron] || cron) + (tz && tz !== 'UTC' ? ` (${tz})` : ''),
+  }
+  const existing = schedules.find((s) => s.id === id)
+  if (existing) {
+    Object.assign(existing, data)
+    return existing
+  }
+  const sc: ScheduleView = { id: `sch_${Math.random().toString(16).slice(2, 10)}`, pipelineId: pipe.id, pipelineName: pipe.name, next: [], createdAt: new Date().toISOString(), ...data }
+  schedules.push(sc)
+  return sc
+}
+
+function demoDiagnosis(run: CIRun): Diagnosis {
+  const base = {
+    runId: run.id, number: run.number, pipelineId: run.pipelineId, pipelineName: run.pipelineName, status: run.status,
+    stepIndex: -1, hints: [] as string[], errorLines: [], tail: [], flaky: false, changes: [], rolledBack: run.status === 'rolled_back', next: [] as string[],
+  }
+  if (run.status !== 'failed' && run.status !== 'rolled_back') return { ...base, failed: false, summary: 'A execução terminou com sucesso; nada a diagnosticar.' }
+  const idx = (run.steps || []).findIndex((s) => s.status === 'failed')
+  const step = idx >= 0 ? run.steps![idx] : undefined
+  if (run.status === 'rolled_back') {
+    return {
+      ...base, failed: true, step, stepIndex: idx, category: 'saúde',
+      summary: `O passo ${step?.name || 'deploy'} (deploy) falhou depois de 26s: deploy não saudável. Produção voltou sozinha à versão anterior.`,
+      hints: ['O deploy subiu mas não ficou saudável a tempo: veja os logs do container no host, o healthcheck da imagem e deploy.health_timeout.'],
+      errorLines: [{ n: 14, text: 'loja-web-web-1  | Error: connect ECONNREFUSED redis:6379' }, { n: 16, text: '✖ health check falhou: o container reiniciou 3 vezes' }],
+      lastSuccess: { id: 'run_9', number: 9, commit: commits[4].sha, ref: 'main', status: 'success' },
+      changes: [{ sha: commits[3].sha, short: commits[3].sha.slice(0, 7), author: commits[3].author, date: ago(commits[3].min), subject: commits[3].subject }],
+      changesNote: '1 commit(s) desde o último sucesso (#9)',
+      next: ['cicd_logs run_id=run_x step=deploy para o log completo do passo', 'git_compare base=b16b00b head=d15ea5e para ver o diff'],
+    }
+  }
+  return {
+    ...base, failed: true, step, stepIndex: idx, category: 'testes', flaky: run.id === 'run_p7',
+    summary: `O passo ${step?.name || 'testes'} (run) falhou com código 1 depois de 17s: testes.`,
+    hints: [
+      ...(run.id === 'run_p7' ? ['O mesmo commit passou na execução #8: é instabilidade (teste flaky, rede, recurso do host), não o código.'] : []),
+      'Testes falharam. As linhas com FAIL mostram quais; se passarem ao repetir no mesmo commit, o teste é instável (flaky).',
+    ],
+    errorLines: [
+      { n: 9, text: '✗ src/estorno.test.ts > estorno parcial devolve o troco' },
+      { n: 10, text: 'AssertionError: expected 1990 to be 2000 // Object.is equality' },
+      { n: 12, text: 'Tests  1 failed | 41 passed (42)' },
+    ],
+    passedRun: run.id === 'run_p7' ? { id: 'run_p8', number: 8, commit: run.commit || '', ref: 'main', status: 'success' } : undefined,
+    next: [`cicd_retry run_id=${run.id} (passou antes no mesmo commit)`, `cicd_logs run_id=${run.id} step=testes para o log completo do passo`],
+  }
 }
 
 function refs() {

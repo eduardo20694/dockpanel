@@ -805,6 +805,52 @@
     border: 1px solid var(--c-accent-border);
   }
 
+  /* DevOps: DORA, ambientes, diagnóstico */
+  .dora-card {
+    @apply relative rounded-2xl px-4 sm:px-5 py-4 overflow-hidden;
+    background: var(--c-surface);
+    border: 1px solid var(--c-border);
+    box-shadow: var(--c-shadow-card);
+  }
+  .dora-card::before {
+    content: '';
+    @apply absolute inset-x-0 top-0 h-[2px];
+    background: var(--dora-tone, var(--c-border-strong));
+    opacity: 0.9;
+  }
+  .dora-card[data-level='elite'] { --dora-tone: var(--c-success); }
+  .dora-card[data-level='high'] { --dora-tone: var(--c-accent-2); }
+  .dora-card[data-level='medium'] { --dora-tone: var(--c-warning); }
+  .dora-card[data-level='low'] { --dora-tone: var(--c-danger); }
+  .dora-unit { @apply ml-1 text-sm font-medium text-text-faint; }
+  .dora-level {
+    @apply inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.12em] shrink-0;
+    color: var(--c-text-muted);
+    background: var(--c-overlay);
+    border: 1px solid var(--c-border-strong);
+  }
+  .dora-level[data-level='elite'] { color: var(--c-success-text); background: var(--c-success-muted); border-color: var(--c-success-border); }
+  .dora-level[data-level='high'] { color: var(--c-brand-text); background: var(--c-accent-muted); border-color: var(--c-accent-border); }
+  .dora-level[data-level='medium'] { color: var(--c-warning-text); background: var(--c-warning-muted); border-color: var(--c-warning-border); }
+  .dora-level[data-level='low'] { color: var(--c-danger-text); background: var(--c-danger-muted); border-color: var(--c-danger-border); }
+  .deploy-bars { @apply block w-full; }
+  .deploy-bars-axis { stroke: var(--c-border-strong); stroke-width: 1; }
+  .deploy-bars-ok { fill: var(--c-success); opacity: 0.85; }
+  .deploy-bars-bad { fill: var(--c-danger); opacity: 0.85; }
+  .env-version { @apply rounded-xl px-3.5 py-3 text-[13px]; background: var(--c-overlay); border: 1px solid var(--c-border); }
+  .env-history { @apply flex items-end gap-1 h-5; }
+  .env-tick { @apply block w-2.5 h-full rounded-[3px] transition-transform; background: var(--c-danger); opacity: 0.8; }
+  .env-tick[data-ok='true'] { background: var(--c-success); }
+  .env-tick:hover { transform: scaleY(1.25); opacity: 1; }
+  .diagnosis { border-color: var(--c-danger-border); background: linear-gradient(180deg, var(--c-danger-muted), transparent 60%), var(--c-surface); }
+  .log-view.diagnosis-lines { height: auto; max-height: 260px; }
+  button.chip-detect { @apply cursor-pointer transition-colors focus-ring; }
+  button.chip-detect:hover { border-color: var(--c-brand-text); }
+  .chip-detect[data-on='true'] { color: var(--c-accent-ink); background: var(--c-accent); border-color: var(--c-accent); }
+  .meter { @apply h-1.5 rounded-full overflow-hidden; background: var(--c-overlay); }
+  .meter > span { @apply block h-full rounded-full; background: linear-gradient(90deg, var(--c-accent), var(--c-accent-2)); }
+  .meter > span[data-tone='bad'] { background: var(--c-danger); }
+
   .run-meta {
     @apply grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-x-6 gap-y-4 rounded-2xl px-5 py-4;
     background: var(--c-overlay);

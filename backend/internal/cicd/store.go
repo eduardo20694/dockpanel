@@ -534,24 +534,25 @@ func (s *store) noteFetch(id string, fetchErr error) {
 // PipelineInput creates or edits a pipeline. Pointers distinguish "keep"
 // from "set to false/empty".
 type PipelineInput struct {
-	Name            string    `json:"name"`
-	RepoID          string    `json:"repoId"`
-	Enabled         *bool     `json:"enabled"`
-	HostID          *string   `json:"hostId"`
-	Branches        *[]string `json:"branches"`
-	Tags            *string   `json:"tags"`
-	PullRequests    *bool     `json:"pullRequests"`
-	PollSeconds     *int      `json:"pollSeconds"`
-	ConfigPath      *string   `json:"configPath"`
-	SpecYAML        *string   `json:"specYaml"`
-	RequireApproval *bool     `json:"requireApproval"`
-	Previews        *bool     `json:"previews"`
-	PreviewBaseURL  *string   `json:"previewBaseUrl"`
-	PreviewTTLHours *int      `json:"previewTtlHours"`
-	AutoRollback    *bool     `json:"autoRollback"`
-	ReportStatus    *bool     `json:"reportStatus"`
-	Notify          *bool     `json:"notify"`
-	SecretsFrom     *string   `json:"secretsFrom"`
+	Name            string           `json:"name"`
+	RepoID          string           `json:"repoId"`
+	Enabled         *bool            `json:"enabled"`
+	HostID          *string          `json:"hostId"`
+	Branches        *[]string        `json:"branches"`
+	Tags            *string          `json:"tags"`
+	PullRequests    *bool            `json:"pullRequests"`
+	PollSeconds     *int             `json:"pollSeconds"`
+	ConfigPath      *string          `json:"configPath"`
+	SpecYAML        *string          `json:"specYaml"`
+	RequireApproval *bool            `json:"requireApproval"`
+	Previews        *bool            `json:"previews"`
+	PreviewBaseURL  *string          `json:"previewBaseUrl"`
+	PreviewTTLHours *int             `json:"previewTtlHours"`
+	AutoRollback    *bool            `json:"autoRollback"`
+	ReportStatus    *bool            `json:"reportStatus"`
+	Notify          *bool            `json:"notify"`
+	SecretsFrom     *string          `json:"secretsFrom"`
+	Schedules       *[]ScheduleInput `json:"schedules"`
 }
 
 func applyPipelineInput(p *Pipeline, in PipelineInput) error {
@@ -646,6 +647,11 @@ func applyPipelineInput(p *Pipeline, in PipelineInput) error {
 	}
 	if in.SecretsFrom != nil {
 		p.SecretsFrom = strings.TrimSpace(*in.SecretsFrom)
+	}
+	if in.Schedules != nil {
+		if err := applySchedules(p, *in.Schedules); err != nil {
+			return err
+		}
 	}
 	return nil
 }

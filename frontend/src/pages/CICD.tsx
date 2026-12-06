@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { api } from '../api/client'
-import type { CIOverview, Pipeline, PreviewEnv } from '../api/cicdTypes'
+import type { CIEnvironment, CIMetrics, CIOverview, Pipeline, PreviewEnv, ScheduleView } from '../api/cicdTypes'
 import { PageShell, PageInner, PageHeader, Card, Btn, Section, Modal, Field, MetricCard, EmptyState } from '../components/ui'
 import { RunsTable, StatusGlyph } from '../components/cicd'
 import PreviewList from '../components/PreviewList'
 import { useLiveStream } from '../lib/useLiveStream'
-import { ago, duration, refLabel, runStatusLabel } from '../lib/cicd'
+import { ago, duration, parseVars, refLabel, runStatusLabel } from '../lib/cicd'
+import { DeployBars, DoraGrid, EnvironmentList, ScheduleList } from '../components/devops'
 
 const emptyOverview: CIOverview = {
   repos: 0, pipelines: 0, running: 0, queued: 0, waitingApproval: 0, runs24h: 0,
@@ -20,6 +21,9 @@ export default function CICD() {
   const [loaded, setLoaded] = useState(false)
   const [runFor, setRunFor] = useState<Pipeline | null>(null)
   const [previews, setPreviews] = useState<PreviewEnv[]>([])
+  const [metrics, setMetrics] = useState<CIMetrics | null>(null)
+  const [envs, setEnvs] = useState<CIEnvironment[]>([])
+  const [schedules, setSchedules] = useState<ScheduleView[]>([])
 
   const loadPipes = useCallback(() => {
     api.cicd
@@ -34,6 +38,9 @@ export default function CICD() {
       .previews()
       .then((p) => setPreviews(p || []))
       .catch(() => {})
+    api.cicd.metrics(30).then(setMetrics).catch(() => {})
+    api.cicd.environments().then((e) => setEnvs(e || [])).catch(() => {})
+    api.cicd.schedules().then((s) => setSchedules(s || [])).catch(() => {})
   }, [])
   useEffect(loadPipes, [loadPipes])
 
@@ -81,6 +88,7 @@ export default function CICD() {
           }
           action={
             <div className="flex flex-wrap gap-2">
+              <Link to="/cicd/metrics" className="btn-outline">Métricas</Link>
               <Link to="/git" className="btn-outline">Repositórios</Link>
               <Link to="/cicd/pipelines/novo" className="btn-primary">Novo pipeline</Link>
             </div>
@@ -101,6 +109,18 @@ export default function CICD() {
           </div>
         )}
 
+        {metrics && metrics.runs > 0 && (
+          <Section
+            title="Entrega · últimos 30 dias"
+            action={<Link to="/cicd/metrics" className="text-xs text-text-muted hover:text-text">Métricas completas →</Link>}
+          >
+            <DoraGrid m={metrics} />
+            <Card className="px-5 pt-4 pb-3 mt-4">
+              <DeployBars series={metrics.series || []} height={72} />
+            </Card>
+          </Section>
+        )}
+
         <Section title="Pipelines" action={<span className="text-xs text-text-faint">{pipes.length} no total · {ov.repos} repositório(s)</span>}>
           {loaded && pipes.length === 0 ? (
             <EmptyState
@@ -116,6 +136,21 @@ export default function CICD() {
             </div>
           )}
         </Section>
+
+        {(envs.length > 0 || pipes.length > 0) && (
+          <Section
+            title="Ambientes"
+            action={<span className="text-xs text-text-faint">o que está no ar em cada alvo · rollback em um clique</span>}
+          >
+            <EnvironmentList envs={envs} onChange={loadPipes} />
+          </Section>
+        )}
+
+        {schedules.length > 0 && (
+          <Section title="Agendamentos" action={<span className="text-xs text-text-faint">{schedules.filter((s) => s.enabled).length} ligado(s)</span>}>
+            <ScheduleList schedules={schedules} />
+          </Section>
+        )}
 
         {(previews.length > 0 || pipes.some((p) => p.previews)) && (
           <Section
@@ -177,15 +212,21 @@ function RunDialog({ pipeline, onClose }: { pipeline: Pipeline; onClose: () => v
   const [ref, setRef] = useState(pipeline.branches?.[0] || 'main')
   const [refType, setRefType] = useState('branch')
   const [commit, setCommit] = useState('')
+  const [varsText, setVarsText] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
   async function submit(e: React.FormEvent) {
     e.preventDefault()
+    const { vars, error: varsError } = parseVars(varsText)
+    if (varsError) {
+      setError(varsError)
+      return
+    }
     setBusy(true)
     setError('')
     try {
-      const run = await api.cicd.run(pipeline.id, { ref, refType, commit: commit.trim() || undefined })
+      const run = await api.cicd.run(pipeline.id, { ref, refType, commit: commit.trim() || undefined, vars: Object.keys(vars).length ? vars : undefined })
       navigate(`/cicd/runs/${run.id}`)
     } catch (err: any) {
       setError(err.message)
@@ -209,6 +250,9 @@ function RunDialog({ pipeline, onClose }: { pipeline: Pipeline; onClose: () => v
         </div>
         <Field label="Commit (opcional)" hint="Em branco usa o último commit da ref.">
           <input className="input" value={commit} onChange={(e) => setCommit(e.target.value)} placeholder="sha completo" />
+        </Field>
+        <Field label="Variáveis (opcional)" hint="Uma por linha, NOME=valor. Viram ambiente dos passos e {{var.NOME}}. Segredos vão no cofre.">
+          <textarea className="input font-mono text-[12.5px] min-h-[76px]" value={varsText} onChange={(e) => setVarsText(e.target.value)} placeholder={'TARGET=staging\nSUITE=smoke'} spellCheck={false} />
         </Field>
         {error && <div className="alert-danger">{error}</div>}
         <div className="flex justify-end gap-2 pt-2">
