@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { api } from '../api/client'
-import type { CIEnvironment, CIMetrics, DayStat, Diagnosis, Dora, DoraLevel, ScheduleView } from '../api/cicdTypes'
+import type { CIEnvironment, CIMetrics, DayStat, Diagnosis, Dora, DoraLevel, ScheduleView } from '../api/pipelineTypes'
 import { Btn, Card, Field, Modal } from './ui'
-import { ago, doraLevelLabel, humanSpan, parseVars, runStatusLabel, shortSha, triggerLabel, varsText } from '../lib/cicd'
+import { ago, doraLevelLabel, humanSpan, parseVars, runStatusLabel, shortSha, triggerLabel, varsText } from '../lib/pipelines'
 
 // --- DORA -------------------------------------------------------------------
 

@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api } from '../api/client'
-import type { CIOverview } from '../api/cicdTypes'
+import type { CIOverview } from '../api/pipelineTypes'
 import { useHost } from '../context/HostContext'
 import { BackendError, LoadingState } from '../components/BackendState'
 import { PageShell, PageInner, MetricCard, Card, Section } from '../components/ui'
-import { StatusGlyph } from '../components/cicd'
+import { StatusGlyph } from '../components/pipelines'
 import { usePoll } from '../lib/usePoll'
-import { ago, duration, refLabel } from '../lib/cicd'
+import { ago, duration, refLabel } from '../lib/pipelines'
 import {
   IconAlert, IconArrowRight, IconBox, IconCpu, IconGitBranch, IconImage, IconLayers, IconMemory, IconServer, IconShield, IconZap,
 } from '../components/icons'

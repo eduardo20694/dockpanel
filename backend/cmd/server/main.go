@@ -17,7 +17,6 @@ import (
 	"dockerpilot/internal/apikey"
 	"dockerpilot/internal/audit"
 	"dockerpilot/internal/auth"
-	"dockerpilot/internal/cicd"
 	"dockerpilot/internal/collector"
 	"dockerpilot/internal/dockerclient"
 	"dockerpilot/internal/envx"
@@ -25,6 +24,7 @@ import (
 	"dockerpilot/internal/logcenter"
 	"dockerpilot/internal/observability"
 	"dockerpilot/internal/org"
+	"dockerpilot/internal/pipelines"
 	"dockerpilot/internal/resolved"
 	"dockerpilot/internal/secrets"
 	"dockerpilot/internal/store"
@@ -146,15 +146,15 @@ func main() {
 	if updateSvc != nil {
 		updateSvc.Notify = func(title, body string) { _ = notifier.SendSeverity("warning", title, body, nil) }
 	}
-	var ciSvc *cicd.Service
-	if cs, err := cicd.Open(dataDir, pool); err != nil {
+	var ciSvc *pipelines.Service
+	if cs, err := pipelines.Open(dataDir, pool); err != nil {
 		log.Printf("aviso: CI/CD desabilitado: %v", err)
 	} else {
 		ciSvc = cs
 		ciSvc.Secrets = secretStore
 		ciSvc.Audit = auditLog
 		ciSvc.Notify = func(severity, title, body string) { _ = notifier.SendSeverity(severity, title, body, nil) }
-		ciSvc.Start(ctx, cicd.StartOptions{Execute: true, Poll: true})
+		ciSvc.Start(ctx, pipelines.StartOptions{Execute: true, Poll: true})
 	}
 	// On a Swarm manager, every node running the Dockpilot agent becomes a
 	// host by itself (see deploy/swarm).
@@ -196,7 +196,7 @@ func main() {
 		Hosts: pool, Store: st, LogStore: logStore, Auth: authSvc,
 		Audit: auditLog, Orgs: orgs, Resolved: resolvedStore, DataDir: dataDir,
 		Keys: keys, GitOps: gitStore, Secrets: secretStore, Updates: updateSvc, Agents: agentHub, MFA: mfaStore,
-		CICD: ciSvc, Nodes: nodes,
+		Pipelines: ciSvc, Nodes: nodes,
 	})
 
 	port := os.Getenv("PORT")

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { api } from '../api/client'
-import type { CIRun } from '../api/cicdTypes'
-import { isActive } from './cicd'
+import type { CIRun } from '../api/pipelineTypes'
+import { isActive } from './pipelines'
 import { StreamUnavailable, streamSSE } from './sse'
 
 const MAX_LOG = 2_000_000

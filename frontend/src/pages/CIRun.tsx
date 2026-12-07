@@ -3,13 +3,13 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api } from '../api/client'
 import { useAuth } from '../context/AuthContext'
 import { PageShell, PageInner, PageHeader, Card, Btn, Section } from '../components/ui'
-import { RunStatusPill, StatusGlyph } from '../components/cicd'
-import { ago, duration, elapsed, isActive, refLabel, shortSha, triggerLabel } from '../lib/cicd'
+import { RunStatusPill, StatusGlyph } from '../components/pipelines'
+import { ago, duration, elapsed, isActive, refLabel, shortSha, triggerLabel } from '../lib/pipelines'
 import { LoadingState, BackendError } from '../components/BackendState'
 import { useRunFeed } from '../lib/useRunFeed'
 import { PreviewLinks } from '../components/PreviewList'
 import { DiagnosisCard } from '../components/devops'
-import type { Diagnosis } from '../api/cicdTypes'
+import type { Diagnosis } from '../api/pipelineTypes'
 
 export default function CIRunPage() {
   const { id = '' } = useParams()

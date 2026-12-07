@@ -6,7 +6,7 @@ import { useHost } from '../context/HostContext'
 import { PageShell, PageInner, PageHeader, Card, Section, Btn, MetricCard } from '../components/ui'
 import { IconCpu, IconMemory, IconServer, IconSync } from '../components/icons'
 import { formatBytes } from '../lib/format'
-import { ago } from '../lib/cicd'
+import { ago } from '../lib/pipelines'
 
 const AGENT: Record<string, { label: string; cls: string; hint: string }> = {
   self: { label: 'este manager', cls: 'pill-live', hint: 'O Dockpilot roda aqui e lê este node pelo próprio socket.' },

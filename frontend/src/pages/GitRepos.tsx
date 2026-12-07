@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { api } from '../api/client'
-import type { GitCommit, GitRepo, RemoteRef, TreeEntry } from '../api/cicdTypes'
+import type { GitCommit, GitRepo, RemoteRef, TreeEntry } from '../api/pipelineTypes'
 import { PageShell, PageInner, PageHeader, Card, Btn, Modal, Field, Tabs, EmptyState } from '../components/ui'
-import { ago, providerLabel, shortSha } from '../lib/cicd'
+import { ago, providerLabel, shortSha } from '../lib/pipelines'
 import { IconSparkles } from '../components/icons'
 
 type Tab = 'commits' | 'files' | 'refs' | 'compare'

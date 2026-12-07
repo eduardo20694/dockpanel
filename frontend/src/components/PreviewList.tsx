@@ -1,10 +1,10 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api } from '../api/client'
-import type { PreviewEnv } from '../api/cicdTypes'
+import type { PreviewEnv } from '../api/pipelineTypes'
 import { Btn, Card } from './ui'
 import { IconArrowRight, IconRocket } from './icons'
-import { ago, shortSha } from '../lib/cicd'
+import { ago, shortSha } from '../lib/pipelines'
 
 /** "web → http://host:32768" from the backend, as label and link. */
 export function splitPreviewURL(u: string): { service: string; href: string } {

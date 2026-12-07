@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api } from '../api/client'
-import type { CIMetrics, Pipeline } from '../api/cicdTypes'
+import type { CIMetrics, Pipeline } from '../api/pipelineTypes'
 import { Card, MetricCard, PageHeader, PageInner, PageShell, Section, Tabs } from '../components/ui'
 import { DeployBars, DoraGrid, StepTable } from '../components/devops'
-import { StatusGlyph } from '../components/cicd'
+import { StatusGlyph } from '../components/pipelines'
 import { LoadingState, BackendError } from '../components/BackendState'
-import { doraLevelLabel, humanSpan, shortSha } from '../lib/cicd'
+import { doraLevelLabel, humanSpan, shortSha } from '../lib/pipelines'
 
 type Period = '7' | '30' | '90'
 

@@ -11,12 +11,12 @@ import (
 
 	"dockerpilot/internal/apikey"
 	"dockerpilot/internal/audit"
-	"dockerpilot/internal/cicd"
 	"dockerpilot/internal/deploy"
 	"dockerpilot/internal/dockerclient"
 	"dockerpilot/internal/envx"
 	"dockerpilot/internal/gitops"
 	"dockerpilot/internal/org"
+	"dockerpilot/internal/pipelines"
 	"dockerpilot/internal/resolved"
 	"dockerpilot/internal/secrets"
 	"dockerpilot/internal/updates"
@@ -72,7 +72,7 @@ func main() {
 		upd.Start(ctx, aud)
 	}
 
-	ci, err := cicd.Open(dataDir, pool)
+	ci, err := pipelines.Open(dataDir, pool)
 	if err != nil {
 		log.Printf("mcp: CI/CD desabilitado: %v", err)
 		ci = nil
@@ -81,11 +81,11 @@ func main() {
 		// The panel runs the pipelines. Only an MCP-only setup executes here,
 		// a few seconds behind, so a running panel always claims first.
 		if envx.Get("CI_EXECUTOR") == "1" {
-			ci.Start(ctx, cicd.StartOptions{Execute: true, ClaimDelay: 5 * time.Second})
+			ci.Start(ctx, pipelines.StartOptions{Execute: true, ClaimDelay: 5 * time.Second})
 		}
 	}
 
-	s := buildMCP(pool, orgs, aud, resolvedStore, Services{CICD: ci, Git: gitStore, Secrets: sec, Updates: upd, Keys: keys})
+	s := buildMCP(pool, orgs, aud, resolvedStore, Services{Pipelines: ci, Git: gitStore, Secrets: sec, Updates: upd, Keys: keys})
 
 	if addr := strings.TrimSpace(envx.Get("MCP_ADDR")); addr != "" {
 		if err := serveHTTP(addr, s, dataDir, aud); err != nil {
@@ -126,7 +126,7 @@ func buildMCP(pool *dockerclient.Pool, orgs *org.Store, aud *audit.Log, resolved
 	registerProductTools(s, pool, orgs, aud, resolvedStore)
 	registerCoverageTools(s, pool)
 	registerPlatformTools(s, pool, aud, svc)
-	registerCICDTools(s, svc.CICD)
+	registerPipelineTools(s, svc.Pipelines)
 	registerOrchestratorTools(s, pool)
 	registerGapTools(s)
 	return s

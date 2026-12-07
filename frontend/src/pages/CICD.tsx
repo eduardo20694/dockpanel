@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { api } from '../api/client'
-import type { CIEnvironment, CIMetrics, CIOverview, Pipeline, PreviewEnv, ScheduleView } from '../api/cicdTypes'
+import type { CIEnvironment, CIMetrics, CIOverview, Pipeline, PreviewEnv, ScheduleView } from '../api/pipelineTypes'
 import { PageShell, PageInner, PageHeader, Card, Btn, Section, Modal, Field, MetricCard, EmptyState } from '../components/ui'
-import { RunsTable, StatusGlyph } from '../components/cicd'
+import { RunsTable, StatusGlyph } from '../components/pipelines'
 import PreviewList from '../components/PreviewList'
 import { useLiveStream } from '../lib/useLiveStream'
-import { ago, duration, parseVars, refLabel, runStatusLabel } from '../lib/cicd'
+import { ago, duration, parseVars, refLabel, runStatusLabel } from '../lib/pipelines'
 import { DeployBars, DoraGrid, EnvironmentList, ScheduleList } from '../components/devops'
 
 const emptyOverview: CIOverview = {

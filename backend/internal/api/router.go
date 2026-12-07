@@ -10,13 +10,13 @@ import (
 	"dockerpilot/internal/apikey"
 	"dockerpilot/internal/audit"
 	"dockerpilot/internal/auth"
-	"dockerpilot/internal/cicd"
 	"dockerpilot/internal/dockerclient"
 	"dockerpilot/internal/envx"
 	"dockerpilot/internal/gitops"
 	"dockerpilot/internal/logcenter"
 	"dockerpilot/internal/notify"
 	"dockerpilot/internal/org"
+	"dockerpilot/internal/pipelines"
 	"dockerpilot/internal/resolved"
 	"dockerpilot/internal/secrets"
 	"dockerpilot/internal/store"
@@ -30,43 +30,43 @@ import (
 )
 
 type Server struct {
-	Hosts    *dockerclient.Pool
-	Store    *store.Store
-	LogStore *logcenter.Store
-	Auth     *auth.Service
-	Audit    *audit.Log
-	Orgs     *org.Store
-	Resolved *resolved.Store
-	Keys     *apikey.Store
-	GitOps   *gitops.Store
-	Secrets  *secrets.Store
-	Updates  *updates.Service
-	Agents   *agent.Hub
-	MFA      *auth.MFAStore
-	CICD     *cicd.Service
-	Nodes    *swarm.Discovery
-	rules    []notify.Rule
-	DataDir  string
-	Router   *chi.Mux
+	Hosts     *dockerclient.Pool
+	Store     *store.Store
+	LogStore  *logcenter.Store
+	Auth      *auth.Service
+	Audit     *audit.Log
+	Orgs      *org.Store
+	Resolved  *resolved.Store
+	Keys      *apikey.Store
+	GitOps    *gitops.Store
+	Secrets   *secrets.Store
+	Updates   *updates.Service
+	Agents    *agent.Hub
+	MFA       *auth.MFAStore
+	Pipelines *pipelines.Service
+	Nodes     *swarm.Discovery
+	rules     []notify.Rule
+	DataDir   string
+	Router    *chi.Mux
 }
 
 type Deps struct {
-	Hosts    *dockerclient.Pool
-	Store    *store.Store
-	LogStore *logcenter.Store
-	Auth     *auth.Service
-	Audit    *audit.Log
-	Orgs     *org.Store
-	Resolved *resolved.Store
-	Keys     *apikey.Store
-	GitOps   *gitops.Store
-	Secrets  *secrets.Store
-	Updates  *updates.Service
-	Agents   *agent.Hub
-	MFA      *auth.MFAStore
-	CICD     *cicd.Service
-	Nodes    *swarm.Discovery
-	DataDir  string
+	Hosts     *dockerclient.Pool
+	Store     *store.Store
+	LogStore  *logcenter.Store
+	Auth      *auth.Service
+	Audit     *audit.Log
+	Orgs      *org.Store
+	Resolved  *resolved.Store
+	Keys      *apikey.Store
+	GitOps    *gitops.Store
+	Secrets   *secrets.Store
+	Updates   *updates.Service
+	Agents    *agent.Hub
+	MFA       *auth.MFAStore
+	Pipelines *pipelines.Service
+	Nodes     *swarm.Discovery
+	DataDir   string
 }
 
 func NewServerFromDeps(d Deps) *Server {
@@ -77,7 +77,7 @@ func NewServerFromDeps(d Deps) *Server {
 		Hosts: d.Hosts, Store: d.Store, LogStore: d.LogStore, Auth: d.Auth,
 		Audit: d.Audit, Orgs: d.Orgs, Resolved: d.Resolved, DataDir: d.DataDir,
 		Keys: d.Keys, GitOps: d.GitOps, Secrets: d.Secrets, Updates: d.Updates, Agents: d.Agents, MFA: d.MFA,
-		CICD: d.CICD, Nodes: d.Nodes, Router: chi.NewRouter(),
+		Pipelines: d.Pipelines, Nodes: d.Nodes, Router: chi.NewRouter(),
 	}
 	s.routes()
 	return s
@@ -181,7 +181,7 @@ func (s *Server) routes() {
 	r.Post("/api/gitops/stacks/{stack}/approve", s.gitopsApprove)
 	r.Get("/api/gitops/stacks/{stack}/diff", s.gitopsDiff)
 	r.Post("/api/gitops/webhook", s.gitopsWebhook)
-	s.cicdRoutes()
+	s.pipelineRoutes()
 	r.Get("/api/secrets", s.listSecrets)
 	r.Put("/api/secrets", s.putSecret)
 	r.Delete("/api/secrets/{id}", s.deleteSecret)

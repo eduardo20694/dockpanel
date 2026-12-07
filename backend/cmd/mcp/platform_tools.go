@@ -9,9 +9,9 @@ import (
 
 	"dockerpilot/internal/apikey"
 	"dockerpilot/internal/audit"
-	"dockerpilot/internal/cicd"
 	"dockerpilot/internal/dockerclient"
 	"dockerpilot/internal/gitops"
+	"dockerpilot/internal/pipelines"
 	"dockerpilot/internal/report"
 	"dockerpilot/internal/secrets"
 	"dockerpilot/internal/templates"
@@ -23,11 +23,11 @@ import (
 )
 
 type Services struct {
-	CICD    *cicd.Service
-	Git     *gitops.Store
-	Secrets *secrets.Store
-	Updates *updates.Service
-	Keys    *apikey.Store
+	Pipelines *pipelines.Service
+	Git       *gitops.Store
+	Secrets   *secrets.Store
+	Updates   *updates.Service
+	Keys      *apikey.Store
 }
 
 func registerPlatformTools(s *server.MCPServer, pool *dockerclient.Pool, aud *audit.Log, svc Services) {

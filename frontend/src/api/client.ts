@@ -1,7 +1,7 @@
 import type { ContainerSummary, ImageSummary, VolumeSummary, NetworkSummary, NetworkInspect, StatFrame } from '../types'
 import { prefGet } from '../lib/prefs'
 import type { SwarmCluster } from './swarmTypes'
-import type { CIEnvironment, CIMetrics, CIOverview, CIRun, Diagnosis, GitCommit, GitRepo, LogChunk, Pipeline, PipelineInput, PipelineSuggestion, PreviewEnv, RemoteRef, RepoInput, RollbackResult, Schedule, ScheduleInput, ScheduleView, SpecPreview, TreeEntry, ValidateResult } from './cicdTypes'
+import type { CIEnvironment, CIMetrics, CIOverview, CIRun, Diagnosis, GitCommit, GitRepo, LogChunk, Pipeline, PipelineInput, PipelineSuggestion, PreviewEnv, RemoteRef, RepoInput, RollbackResult, Schedule, ScheduleInput, ScheduleView, SpecPreview, TreeEntry, ValidateResult } from './pipelineTypes'
 
 const BASE = '/api'
 

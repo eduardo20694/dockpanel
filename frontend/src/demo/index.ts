@@ -2,7 +2,7 @@
 // Go backend and no Docker. Only a build with VITE_DEMO=1 loads this file
 // (the Vercel preview); the real product never does.
 
-import type { CIEnvironment, CIMetrics, CIRun, DayStat, DeployEntry, Diagnosis, GitRepo, Pipeline, PreviewEnv, ScheduleView, StepState } from '../api/cicdTypes'
+import type { CIEnvironment, CIMetrics, CIRun, DayStat, DeployEntry, Diagnosis, GitRepo, Pipeline, PreviewEnv, ScheduleView, StepState } from '../api/pipelineTypes'
 import { logText, snapshot, type SimRun } from './sim'
 import { readSteps } from '../lib/specLite'
 

@@ -2,7 +2,7 @@
 // fixed timeline from the moment it starts, so the run page, the log and the
 // overview all advance on their own while someone is looking.
 
-import type { CIRun, StepState } from '../api/cicdTypes'
+import type { CIRun, StepState } from '../api/pipelineTypes'
 
 const STEP_PLAN = [
   { name: 'checkout', kind: 'checkout', start: 0, end: 2 },
