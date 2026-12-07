@@ -1,3 +1,4 @@
+import { lazy, Suspense } from 'react'
 import { Routes, Route, Navigate, Outlet } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { AuthProvider, useAuth } from './context/AuthContext'
@@ -10,37 +11,44 @@ import ErrorBoundary from './components/ErrorBoundary'
 import { LoadingState } from './components/BackendState'
 import Login from './pages/Login'
 import Dashboard from './pages/Dashboard'
-import Problems from './pages/Problems'
-import Containers from './pages/Containers'
-import Images from './pages/Images'
-import Volumes from './pages/Volumes'
-import Networks from './pages/Networks'
-import Deploy from './pages/Deploy'
-import Stacks from './pages/Stacks'
-import Security from './pages/Security'
-import Investigate from './pages/Investigate'
-import Cleanup from './pages/Cleanup'
-import Alerts from './pages/Alerts'
-import Metrics from './pages/Metrics'
-import LogCenter from './pages/LogCenter'
-import Broke from './pages/Broke'
-import Settings from './pages/Settings'
-import APIKeys from './pages/APIKeys'
-import GitOps from './pages/GitOps'
-import Secrets from './pages/Secrets'
-import Updates from './pages/Updates'
-import Access from './pages/Access'
-import Templates from './pages/Templates'
-import Report from './pages/Report'
-import Swarm from './pages/Swarm'
-import Kubernetes from './pages/Kubernetes'
-import Identity from './pages/Identity'
-import Agents from './pages/Agents'
-import Observe from './pages/Observe'
-import Notify from './pages/Notify'
-import Editor from './pages/Editor'
-import Files from './pages/Files'
 import { CommandPaletteProvider } from './components/CommandPalette'
+
+// Pages load on demand: the first screen no longer ships every page.
+const Problems = lazy(() => import('./pages/Problems'))
+const Containers = lazy(() => import('./pages/Containers'))
+const Images = lazy(() => import('./pages/Images'))
+const Volumes = lazy(() => import('./pages/Volumes'))
+const Networks = lazy(() => import('./pages/Networks'))
+const Deploy = lazy(() => import('./pages/Deploy'))
+const Stacks = lazy(() => import('./pages/Stacks'))
+const Security = lazy(() => import('./pages/Security'))
+const Investigate = lazy(() => import('./pages/Investigate'))
+const Cleanup = lazy(() => import('./pages/Cleanup'))
+const Alerts = lazy(() => import('./pages/Alerts'))
+const Metrics = lazy(() => import('./pages/Metrics'))
+const LogCenter = lazy(() => import('./pages/LogCenter'))
+const Broke = lazy(() => import('./pages/Broke'))
+const Settings = lazy(() => import('./pages/Settings'))
+const APIKeys = lazy(() => import('./pages/APIKeys'))
+const GitOps = lazy(() => import('./pages/GitOps'))
+const Secrets = lazy(() => import('./pages/Secrets'))
+const Updates = lazy(() => import('./pages/Updates'))
+const Access = lazy(() => import('./pages/Access'))
+const Templates = lazy(() => import('./pages/Templates'))
+const Report = lazy(() => import('./pages/Report'))
+const Swarm = lazy(() => import('./pages/Swarm'))
+const Kubernetes = lazy(() => import('./pages/Kubernetes'))
+const Identity = lazy(() => import('./pages/Identity'))
+const Agents = lazy(() => import('./pages/Agents'))
+const Observe = lazy(() => import('./pages/Observe'))
+const Notify = lazy(() => import('./pages/Notify'))
+const Editor = lazy(() => import('./pages/Editor'))
+const Files = lazy(() => import('./pages/Files'))
+const Apps = lazy(() => import('./pages/Apps'))
+const AppNew = lazy(() => import('./pages/AppNew'))
+const AppDetail = lazy(() => import('./pages/AppDetail'))
+const Deploys = lazy(() => import('./pages/Deploys'))
+const RunPage = lazy(() => import('./pages/Deploys').then((m) => ({ default: m.RunPage })))
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { staleTime: 15_000, retry: 1 } },
@@ -57,7 +65,9 @@ function PanelShell() {
             <TopBar />
             <main className="flex-1 overflow-y-auto bg-base">
               <div className="app-bg">
-                <Outlet />
+                <Suspense fallback={<LoadingState label="Carregando…" />}>
+                  <Outlet />
+                </Suspense>
               </div>
             </main>
           </div>
@@ -93,6 +103,11 @@ function AppRoutes() {
       <Route path="/login" element={<Navigate to="/" replace />} />
       <Route element={<PanelShell />}>
         <Route path="/" element={<Dashboard />} />
+        <Route path="/apps" element={<Apps />} />
+        <Route path="/apps/new" element={<AppNew />} />
+        <Route path="/apps/:id" element={<AppDetail />} />
+        <Route path="/deploys" element={<Deploys />} />
+        <Route path="/runs/:id" element={<RunPage />} />
         <Route path="/broke" element={<Broke />} />
         <Route path="/problems" element={<Problems />} />
         <Route path="/settings" element={<Settings />} />

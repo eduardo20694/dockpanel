@@ -4,14 +4,18 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"runtime/debug"
 	"strings"
+	"sync"
 	"time"
 
 	"dockerpilot/internal/observability"
+	"dockerpilot/internal/secrets"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 )
 
@@ -24,7 +28,7 @@ func requestIDFromContext(ctx context.Context) string {
 
 func (s *Server) requestIDMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		id := strings.TrimSpace(r.Header.Get("X-Request-Id"))
+		id := cleanRequestID(strings.TrimSpace(r.Header.Get("X-Request-Id")))
 		if id == "" {
 			id = uuid.NewString()
 		}
@@ -65,11 +69,37 @@ func (s *Server) recoverMiddleware(next http.Handler) http.Handler {
 	})
 }
 
+// healthCache keeps the last probe for a few seconds: /api/health is public,
+// and each probe pings every Docker host.
+var healthCache struct {
+	sync.Mutex
+	at       time.Time
+	ok       bool
+	services map[string]string
+}
+
 func (s *Server) health(w http.ResponseWriter, r *http.Request) {
+	healthCache.Lock()
+	if time.Since(healthCache.at) > 5*time.Second {
+		healthCache.ok, healthCache.services = s.probeHealth(r.Context())
+		healthCache.at = time.Now()
+	}
+	ok, services := healthCache.ok, healthCache.services
+	healthCache.Unlock()
+	status := http.StatusOK
+	if !ok {
+		status = http.StatusServiceUnavailable
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]interface{}{"ok": ok, "services": services})
+}
+
+func (s *Server) probeHealth(parent context.Context) (bool, map[string]string) {
 	ok := true
 	services := map[string]string{"api": "up"}
 	if s.Hosts != nil {
-		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), 2*time.Second)
 		defer cancel()
 		hostsUp := 0
 		for _, h := range s.Hosts.List() {
@@ -90,37 +120,66 @@ func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 			services["docker"] = "up"
 		}
 	}
-	status := http.StatusOK
-	if !ok {
-		status = http.StatusServiceUnavailable
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]interface{}{"ok": ok, "services": services})
+	return ok, services
 }
 
 func (s *Server) healthDetailed(w http.ResponseWriter, r *http.Request) {
 	s.health(w, r)
 }
 
+var clientErrorLimiter = newWindowLimiter(5000)
+
+// clientErrorLog records browser errors. It is public, so the body is small,
+// rate limited per IP and reduced to a few known fields before it is logged.
 func (s *Server) clientErrorLog(w http.ResponseWriter, r *http.Request) {
+	if clientErrorLimiter.hit(clientIP(r), time.Minute) > 30 {
+		w.WriteHeader(http.StatusTooManyRequests)
+		return
+	}
 	var body map[string]interface{}
-	_ = json.NewDecoder(r.Body).Decode(&body)
+	_ = json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&body)
+	clip := func(k string) string {
+		v, _ := body[k].(string)
+		v = strings.Map(func(c rune) rune {
+			if c < 32 {
+				return ' '
+			}
+			return c
+		}, v)
+		if len(v) > 500 {
+			v = v[:500]
+		}
+		return secrets.Redact(v)
+	}
 	slog.Warn("client_error",
 		"request_id", requestIDFromContext(r.Context()),
-		"body", body,
+		"ip", clientIP(r),
+		"message", clip("message"),
+		"path", clip("path"),
+		"stack", clip("stack"),
+		"component", clip("component"),
 	)
 	writeJSON(w, map[string]bool{"ok": true})
 }
 
 func (s *Server) openAPISpec(w http.ResponseWriter, r *http.Request) {
+	paths := map[string]map[string]any{}
+	if s.Router != nil {
+		_ = chi.Walk(s.Router, func(method, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
+			route = strings.TrimSuffix(route, "/*")
+			if route == "" {
+				return nil
+			}
+			if paths[route] == nil {
+				paths[route] = map[string]any{}
+			}
+			paths[route][strings.ToLower(method)] = map[string]string{"summary": method + " " + route}
+			return nil
+		})
+	}
 	writeJSON(w, map[string]interface{}{
 		"openapi": "3.0.3",
-		"info":    map[string]string{"title": "Dockwatch API", "version": "1.0.0"},
-		"paths": map[string]interface{}{
-			"/health":      map[string]interface{}{"get": map[string]string{"summary": "Health"}},
-			"/auth/login":  map[string]interface{}{"post": map[string]string{"summary": "Login"}},
-			"/containers/": map[string]interface{}{"get": map[string]string{"summary": "List containers"}},
-		},
+		"info":    map[string]string{"title": "Dockpilot API", "version": "1.0.0"},
+		"paths":   paths,
 	})
 }

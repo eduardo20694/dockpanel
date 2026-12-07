@@ -47,6 +47,10 @@ func registerComposeDrift(s *server.MCPServer, pool *dockerclient.Pool) {
 		path := strings.TrimSpace(req.GetString("project_path", ""))
 		if path == "" {
 			path = deploy.ResolveComposePath("", "")
+		} else if checked, err := deploy.CheckProjectPath(path); err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		} else {
+			path = checked
 		}
 		dc, err := pool.Get(req.GetString("host_id", pool.DefaultID()))
 		if err != nil {
@@ -298,6 +302,10 @@ func registerDeepDriftTool(s *server.MCPServer, pool *dockerclient.Pool) {
 		path := strings.TrimSpace(req.GetString("project_path", ""))
 		if path == "" {
 			path = deploy.ResolveComposePath("", "")
+		} else if checked, err := deploy.CheckProjectPath(path); err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		} else {
+			path = checked
 		}
 		report, err := drift.DeepCheck(ctx, dc.CLI, path)
 		if err != nil {

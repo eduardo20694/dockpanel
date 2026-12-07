@@ -13,9 +13,9 @@ import (
 
 func TestHostsShowDetectedStatusAndBlockSwarm(t *testing.T) {
 	pool, err := dockerclient.NewPool([]dockerclient.HostConfig{
-		{ID: "local", Label: "Local", DockerHost: "unix:///tmp/dockpilot-ausente.sock"},
-		{ID: "pod", Label: "Podman", Kind: "auto", DockerHost: "unix:///run/podman/podman.sock"},
-		{ID: "manual", Label: "Forçado", Kind: "docker", DockerHost: "unix:///tmp/dockpilot-ausente.sock"},
+		{ID: "local", Label: "Local", DockerHost: missingSock("ausente")},
+		{ID: "pod", Label: "Podman", Kind: "auto", DockerHost: missingSock("podman")},
+		{ID: "manual", Label: "Forçado", Kind: "docker", DockerHost: missingSock("ausente")},
 	}, "local")
 	if err != nil {
 		t.Fatal(err)

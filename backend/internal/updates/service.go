@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -138,10 +139,10 @@ func (s *Service) Check(ctx context.Context) ([]Item, error) {
 		return nil, err
 	}
 	reg := s.registry()
-	user, pass, token := envx.Get("REGISTRY_USER"), envx.GetRaw("REGISTRY_PASSWORD"), envx.GetRaw("REGISTRY_TOKEN")
 	var items []Item
 	for _, c := range running {
 		it := Item{Container: c.Name, Image: c.Image, Current: c.Digest}
+		user, pass, token := credsFor(c.Image)
 		d, err := reg.Latest(ctx, c.Image, user, pass, token)
 		if err != nil {
 			it.Error = err.Error()
@@ -333,4 +334,21 @@ func strconvItoa(n int) string {
 		n /= 10
 	}
 	return string(b[i:])
+}
+
+// credsFor returns the registry credentials only for an image hosted on one of
+// DOCKERPILOT_REGISTRY_HOSTS (default docker.io), so an image pulled from any
+// other registry never receives them.
+func credsFor(image string) (user, pass, token string) {
+	host := Parse(image).Host
+	allowed := strings.TrimSpace(envx.Get("REGISTRY_HOSTS"))
+	if allowed == "" {
+		allowed = "docker.io"
+	}
+	for _, h := range strings.Split(allowed, ",") {
+		if strings.EqualFold(strings.TrimSpace(h), host) {
+			return envx.Get("REGISTRY_USER"), envx.GetRaw("REGISTRY_PASSWORD"), envx.GetRaw("REGISTRY_TOKEN")
+		}
+	}
+	return "", "", ""
 }

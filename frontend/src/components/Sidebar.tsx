@@ -4,6 +4,13 @@ import { useNav } from '../context/NavContext'
 
 const groups = [
   {
+    label: 'Entrega',
+    items: [
+      { to: '/apps', label: 'Apps', icon: RocketIcon },
+      { to: '/deploys', label: 'Deploys', icon: PipelineIcon },
+    ],
+  },
+  {
     label: 'Visão geral',
     items: [
       { to: '/', label: 'Painel', icon: ChartIcon },
@@ -31,7 +38,7 @@ const groups = [
   {
     label: 'Operações',
     items: [
-      { to: '/deploy', label: 'Deploy', icon: RocketIcon },
+      { to: '/deploy', label: 'Compose', icon: StackIcon },
       { to: '/settings', label: 'Organização', icon: ShieldIcon },
       { to: '/chaves', label: 'Chaves', icon: ShieldIcon },
       { to: '/gitops', label: 'GitOps', icon: StackIcon },
@@ -66,7 +73,10 @@ export default function Sidebar() {
   const location = useLocation()
 
   function isActive(to: string) {
-    return to === '/' ? location.pathname === '/' : location.pathname.startsWith(to)
+    const p = location.pathname
+    if (to === '/') return p === '/'
+    if (to === '/deploys' && p.startsWith('/runs/')) return true
+    return p === to || p.startsWith(`${to}/`)
   }
 
   const panel = (
@@ -238,6 +248,14 @@ function RocketIcon({ active }: { active: boolean }) {
     <svg className={iconCls(active)} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75">
       <path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 00-2.91-.09z" />
       <path d="M12 15l-3-3a22 22 0 012-3.95A12.88 12.88 0 0122 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 01-4 2z" />
+    </svg>
+  )
+}
+function PipelineIcon({ active }: { active: boolean }) {
+  return (
+    <svg className={iconCls(active)} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75">
+      <circle cx="5" cy="6" r="2" /><circle cx="5" cy="18" r="2" /><circle cx="19" cy="12" r="2" />
+      <path d="M7 6h4a4 4 0 014 4v0M7 18h4a4 4 0 004-4v0M15 12h2" strokeLinecap="round" />
     </svg>
   )
 }

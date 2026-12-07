@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"dockerpilot/internal/deploy"
 	"net/http"
 	"time"
 
@@ -87,6 +88,10 @@ func (s *Server) deepDrift(w http.ResponseWriter, r *http.Request) {
 	path := r.URL.Query().Get("path")
 	if path == "" {
 		http.Error(w, "informe ?path=pasta/do/compose", http.StatusBadRequest)
+		return
+	}
+	if path, err = deploy.CheckProjectPath(path); err != nil {
+		writeBadRequest(w, err)
 		return
 	}
 	report, err := drift.DeepCheck(r.Context(), cli.CLI, path)

@@ -3,7 +3,10 @@ package api
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 	"time"
+
+	"dockerpilot/internal/rbac"
 
 	"github.com/go-chi/chi/v5"
 )
@@ -38,11 +41,18 @@ func (s *Server) createAPIKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	orgID := orgFrom(r)
-	userID := body.UserID
-	role := body.Role
+	userID := strings.TrimSpace(body.UserID)
+	role := strings.ToLower(strings.TrimSpace(body.Role))
+	actor := ""
 	if u := userFromContext(r); u != nil {
+		actor = u.Role
 		if userID == "" {
 			userID = u.ID
+		}
+		// Only an admin issues keys on behalf of someone else.
+		if userID != u.ID && rbac.Rank(u.Role) < rbac.Rank(rbac.RoleAdmin) {
+			writeForbidden(w, "só um admin cria chave para outra pessoa")
+			return
 		}
 		if role == "" {
 			role = u.Role
@@ -50,6 +60,14 @@ func (s *Server) createAPIKey(w http.ResponseWriter, r *http.Request) {
 	}
 	if role == "" {
 		role = "operator"
+	}
+	if !rbac.CanGrant(actor, role) {
+		writeForbidden(w, "a chave não pode ter papel acima do seu")
+		return
+	}
+	if body.TTLDays < 0 || body.TTLDays > 3650 {
+		http.Error(w, `{"error":"ttlDays entre 0 e 3650"}`, http.StatusBadRequest)
+		return
 	}
 	ttl := time.Duration(body.TTLDays) * 24 * time.Hour
 	token, key, err := s.Keys.Issue(orgID, userID, body.Name, role, ttl)
@@ -65,11 +83,39 @@ func (s *Server) revokeAPIKey(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, simpleError("chaves indisponíveis"))
 		return
 	}
-	if err := s.Keys.Revoke(orgFrom(r), chi.URLParam(r, "id")); err != nil {
+	id := chi.URLParam(r, "id")
+	if err := s.canManageKey(r, id); err != nil {
+		writeForbidden(w, err.Error())
+		return
+	}
+	if err := s.Keys.Revoke(orgFrom(r), id); err != nil {
 		writeErr(w, err)
 		return
 	}
 	writeJSON(w, map[string]bool{"ok": true})
+}
+
+// canManageKey lets admins revoke any key of their organization. Everyone else
+// revokes only keys they own or keys that do not outrank them.
+func (s *Server) canManageKey(r *http.Request, id string) error {
+	u := userFromContext(r)
+	if u == nil || rbac.Rank(u.Role) >= rbac.Rank(rbac.RoleAdmin) {
+		return nil
+	}
+	k, err := s.Keys.Get(orgFrom(r), id)
+	if err != nil {
+		return nil // Revoke answers "não encontrada".
+	}
+	if k.UserID == u.ID || rbac.Rank(k.Role) <= rbac.Rank(u.Role) {
+		return nil
+	}
+	return simpleError("permissão insuficiente para revogar esta chave")
+}
+
+func writeForbidden(w http.ResponseWriter, msg string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusForbidden)
+	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg})
 }
 
 func orgFrom(r *http.Request) string {

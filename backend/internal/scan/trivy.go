@@ -8,9 +8,12 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"regexp"
 	"runtime"
 	"strings"
 	"time"
+
+	"dockerpilot/internal/envx"
 )
 
 type Vulnerability struct {
@@ -45,7 +48,32 @@ type trivyJSON struct {
 	} `json:"Results"`
 }
 
-const trivyDockerImage = "aquasec/trivy:latest"
+// defaultTrivyImage is pinned: the fallback container gets the Docker socket,
+// so a moving tag would hand root on the host to whatever it points at next.
+const defaultTrivyImage = "aquasec/trivy:0.58.1"
+
+// trivyDockerImage is DOCKERPILOT_TRIVY_IMAGE or the pinned default.
+func trivyDockerImage() string {
+	if v := strings.TrimSpace(envx.Get("TRIVY_IMAGE")); v != "" && imageRefRE.MatchString(v) {
+		return v
+	}
+	return defaultTrivyImage
+}
+
+// dockerFallbackEnabled: running Trivy in a container needs the Docker socket
+// mounted into it, so it is off unless DOCKERPILOT_TRIVY_DOCKER=1.
+func dockerFallbackEnabled() bool {
+	return envx.Bool("TRIVY_DOCKER")
+}
+
+// imageRefRE accepts registry/repo:tag@digest references and nothing that
+// could read as a Trivy flag or a file path.
+var imageRefRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/:@+-]{0,511}$`)
+
+// ValidImageRef reports whether ref looks like an image reference.
+func ValidImageRef(ref string) bool {
+	return imageRefRE.MatchString(ref) && !strings.Contains(ref, "..")
+}
 
 func trivyBinary() string {
 	if p := strings.TrimSpace(os.Getenv("TRIVY_PATH")); p != "" {
@@ -86,6 +114,9 @@ func ScanImage(ctx context.Context, imageRef string) (*Report, error) {
 	if imageRef == "" {
 		return nil, fmt.Errorf("informe a referência da imagem")
 	}
+	if !ValidImageRef(imageRef) {
+		return nil, fmt.Errorf("referência de imagem inválida")
+	}
 
 	if ctx == nil {
 		ctx = context.Background()
@@ -99,18 +130,18 @@ func ScanImage(ctx context.Context, imageRef string) (*Report, error) {
 			return report, nil
 		}
 		// Se o binário falhar e houver docker, tenta fallback.
-		if !dockerAvailable() {
+		if !dockerFallbackEnabled() || !dockerAvailable() {
 			return nil, err
 		}
 	}
 
-	if dockerAvailable() {
+	if dockerFallbackEnabled() && dockerAvailable() {
 		report, err := runTrivyDocker(ctx, imageRef)
 		if err != nil {
 			return nil, err
 		}
 		if report.RawNote == "" {
-			report.RawNote = "scan via docker (" + trivyDockerImage + ")"
+			report.RawNote = "scan via docker (" + trivyDockerImage() + ")"
 		}
 		return report, nil
 	}
@@ -118,12 +149,12 @@ func ScanImage(ctx context.Context, imageRef string) (*Report, error) {
 	return &Report{
 		Image:   imageRef,
 		Scanner: "trivy",
-		RawNote: "trivy não encontrado — instale o binário (https://aquasecurity.github.io/trivy/) ou tenha o Docker no PATH para fallback automático",
+		RawNote: "trivy não encontrado — instale o binário (https://aquasecurity.github.io/trivy/) ou defina DOCKERPILOT_TRIVY_DOCKER=1 para rodar o Trivy em container",
 	}, nil
 }
 
 func runTrivyLocal(ctx context.Context, bin, imageRef string) (*Report, error) {
-	cmd := exec.CommandContext(ctx, bin, "image", "--scanners", "vuln", "--format", "json", "--quiet", imageRef)
+	cmd := exec.CommandContext(ctx, bin, "image", "--scanners", "vuln", "--format", "json", "--quiet", "--", imageRef)
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &out
@@ -137,9 +168,9 @@ func runTrivyDocker(ctx context.Context, imageRef string) (*Report, error) {
 	args := []string{
 		"run", "--rm",
 		"-v", dockerSockMount(),
-		trivyDockerImage,
+		trivyDockerImage(),
 		"image", "--scanners", "vuln", "--format", "json", "--quiet",
-		imageRef,
+		"--", imageRef,
 	}
 	cmd := exec.CommandContext(ctx, "docker", args...)
 	var out bytes.Buffer
@@ -166,6 +197,16 @@ func dockerSockMount() string {
 		sock = p
 	}
 	return sock + ":/var/run/docker.sock"
+}
+
+// ParseReport reads `trivy image --format json` output.
+func ParseReport(imageRef, output string) (*Report, error) {
+	return parseTrivyJSON(imageRef, output)
+}
+
+// TrivyBinary is the local trivy executable, or "" when there is none.
+func TrivyBinary() string {
+	return trivyBinary()
 }
 
 func parseTrivyJSON(imageRef, output string) (*Report, error) {

@@ -4,16 +4,14 @@ import (
 	"fmt"
 	"sync"
 	"testing"
+	"time"
 )
 
 func TestRateLimitLocalConcurrent(t *testing.T) {
 	const goroutines = 64
 	const perG = 100
 	key := fmt.Sprintf("race-exact-%p", &struct{}{})
-
-	localRatesMu.Lock()
-	delete(localRates, key)
-	localRatesMu.Unlock()
+	loginLimiter.reset(key)
 
 	var wg sync.WaitGroup
 	wg.Add(goroutines)
@@ -27,11 +25,20 @@ func TestRateLimitLocalConcurrent(t *testing.T) {
 	}
 	wg.Wait()
 
-	localRatesMu.Lock()
-	got := localRates[key].n
-	localRatesMu.Unlock()
-	want := int64(goroutines * perG)
-	if got != want {
+	if got, want := loginLimiter.count(key, time.Minute), goroutines*perG; got != want {
 		t.Fatalf("rateLimitLocal concurrent count = %d, want %d", got, want)
+	}
+}
+
+func TestWindowLimiterStaysBounded(t *testing.T) {
+	l := newWindowLimiter(100)
+	for i := 0; i < 5000; i++ {
+		l.hit(fmt.Sprintf("ip-%d", i), time.Minute)
+	}
+	l.mu.Lock()
+	n := len(l.entries)
+	l.mu.Unlock()
+	if n > 100 {
+		t.Fatalf("limiter grew to %d entries", n)
 	}
 }

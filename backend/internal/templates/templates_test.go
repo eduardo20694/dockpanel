@@ -11,6 +11,7 @@ func TestPrepareSendsSecretsOutOfCompose(t *testing.T) {
 		t.Fatalf("catalog %d", len(Catalog()))
 	}
 	dir := t.TempDir()
+	t.Setenv("DOCKERPILOT_PROJECT_ROOTS", dir)
 	prep, err := Prepare(Request{
 		ID: "postgres", Stack: "db", ProjectPath: dir,
 		Vars: map[string]string{"POSTGRES_PASSWORD": "s3cret-db"},
@@ -31,5 +32,12 @@ func TestPrepareSendsSecretsOutOfCompose(t *testing.T) {
 	}
 	if _, ok := ByID("grafana-prometheus"); !ok {
 		t.Fatal("grafana")
+	}
+	// A project path outside the allowed roots is refused.
+	if _, err := Prepare(Request{ID: "postgres", Stack: "db", ProjectPath: t.TempDir()}, dir); err == nil {
+		t.Fatal("pasta fora das raízes aceita")
+	}
+	if _, err := Prepare(Request{ID: "postgres", Stack: "../db", ProjectPath: dir}, dir); err == nil {
+		t.Fatal("nome de stack com .. aceito")
 	}
 }

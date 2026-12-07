@@ -1,7 +1,6 @@
 package api
 
 import (
-	"dockerpilot/internal/envx"
 	"net/http"
 	"net/url"
 
@@ -102,16 +101,28 @@ func (s *Server) listVolumes(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	hideVolumeOptions(r, list.Volumes)
 	writeJSON(w, list.Volumes)
+}
+
+// hideVolumeOptions drops driver options (NFS/CIFS mounts carry passwords
+// there) for roles below operator.
+func hideVolumeOptions(r *http.Request, vols []*volume.Volume) {
+	if !belowOperator(r) {
+		return
+	}
+	for _, v := range vols {
+		if v != nil {
+			v.Options = nil
+		}
+	}
 }
 
 func (s *Server) backupVolume(w http.ResponseWriter, r *http.Request) {
 	name := chi.URLParam(r, "name")
+	// dest is optional and must stay inside DOCKERPILOT_BACKUP_DIR.
 	dest := r.URL.Query().Get("dest")
-	if dest == "" {
-		dest = envx.Get("BACKUP_DIR")
-	}
-	res, err := backup.BackupVolume(r.Context(), name, dest, "")
+	res, err := backup.BackupVolume(r.Context(), name, dest, s.dockerHostFor(r))
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -126,8 +137,7 @@ func (s *Server) removeVolume(w http.ResponseWriter, r *http.Request) {
 
 	var backupResult any
 	if backupFirst {
-		dest := envx.Get("BACKUP_DIR")
-		res, err := backup.BackupVolume(r.Context(), name, dest, "")
+		res, err := backup.BackupVolume(r.Context(), name, "", s.dockerHostFor(r))
 		if err != nil {
 			writeErr(w, err)
 			return
@@ -216,5 +226,6 @@ func (s *Server) dfUsage(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	hideVolumeOptions(r, du.Volumes)
 	writeJSON(w, du)
 }

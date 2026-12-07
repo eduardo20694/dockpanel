@@ -27,6 +27,7 @@ func TestAPIKeyHTTP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = keys.Close() })
 	s := NewServerFromDeps(Deps{Auth: svc, Orgs: orgs, Keys: keys, DataDir: dir})
 	login := do(s, http.MethodPost, "/api/auth/login", `{"email":"admin@dockpilot.dev","password":"secret-pass"}`, "")
 	var tok string

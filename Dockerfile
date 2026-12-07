@@ -20,20 +20,21 @@ RUN npm ci
 COPY frontend/ .
 RUN npm run build
 
+# Trivy vem de uma imagem com versão fixa, em vez de um script baixado de main.
+FROM aquasec/trivy:0.58.1 AS trivy
+
 FROM nginx:1.27-alpine
-# Docker CLI + compose plugin: tela Deploy via socket montado
+# Docker CLI + compose plugin (pacotes assinados do Alpine): tela Deploy via socket montado
 # Trivy: scan de imagens
-ARG COMPOSE_VERSION=2.32.4
 ENV TZ=America/Sao_Paulo
-RUN apk add --no-cache ca-certificates curl docker-cli tzdata \
- && mkdir -p /usr/local/lib/docker/cli-plugins \
- && curl -fsSL "https://github.com/docker/compose/releases/download/v${COMPOSE_VERSION}/docker-compose-linux-x86_64" \
-      -o /usr/local/lib/docker/cli-plugins/docker-compose \
- && chmod +x /usr/local/lib/docker/cli-plugins/docker-compose \
- && curl -sfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh | sh -s -- -b /usr/local/bin \
- && apk del curl \
+# O backend escuta só dentro do container; o nginx é a única porta publicada.
+ENV DOCKERPILOT_LISTEN=127.0.0.1:8080
+# git + openssh-client: checkout do CI/CD (token via http.extraHeader, deploy key via ssh)
+# docker-cli-buildx: build com BuildKit (--progress=plain, cache, multi-stage)
+RUN apk add --no-cache ca-certificates docker-cli docker-cli-buildx docker-cli-compose git openssh-client tzdata \
  && ln -snf /usr/share/zoneinfo/$TZ /etc/localtime \
  && echo $TZ > /etc/timezone
+COPY --from=trivy /usr/local/bin/trivy /usr/local/bin/trivy
 COPY --from=backend-build /dockerpilot /usr/local/bin/dockerpilot
 COPY --from=backend-build /dockerpilot-mcp /usr/local/bin/dockerpilot-mcp
 COPY --from=backend-build /dockerpilot-agent /usr/local/bin/dockerpilot-agent

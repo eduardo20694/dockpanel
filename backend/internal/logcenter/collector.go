@@ -204,6 +204,10 @@ type lineWriter struct {
 	buf                               string
 }
 
+// maxLineBytes caps one stored log line, and so the buffer a container that
+// never writes a newline can make the panel hold.
+const maxLineBytes = 16 << 10
+
 func (w *lineWriter) Write(p []byte) (int, error) {
 	w.buf += string(p)
 	for {
@@ -214,6 +218,10 @@ func (w *lineWriter) Write(p []byte) (int, error) {
 		line := w.buf[:i]
 		w.buf = w.buf[i+1:]
 		w.handleLine(line)
+	}
+	if len(w.buf) > maxLineBytes {
+		w.handleLine(w.buf[:maxLineBytes])
+		w.buf = ""
 	}
 	return len(p), nil
 }
@@ -234,6 +242,9 @@ func (w *lineWriter) handleLine(raw string) {
 	ts, msg := splitTimestamp(raw)
 	if msg == "" {
 		return
+	}
+	if len(msg) > maxLineBytes {
+		msg = msg[:maxLineBytes]
 	}
 	sev := string(diagnostics.ClassifyLogLine(msg))
 	_, _ = w.store.Insert(Entry{

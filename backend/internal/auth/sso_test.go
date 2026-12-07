@@ -10,10 +10,11 @@ import (
 func TestExchangeSSOMapsAdminGroup(t *testing.T) {
 	t.Setenv("DOCKERPILOT_ADMIN_EMAIL", "admin@dockpilot.dev")
 	t.Setenv("DOCKERPILOT_ADMIN_PASSWORD", "secret-pass")
-	t.Setenv("DOCKERPILOT_JWT_SECRET", "unit-test-secret-key")
+	t.Setenv("DOCKERPILOT_JWT_SECRET", "unit-test-secret-key-32-characters!")
 	t.Setenv("DOCKERPILOT_OIDC_ISSUER", "https://login.example.com")
 	t.Setenv("DOCKERPILOT_OIDC_CLIENT_ID", "dockpilot")
-	t.Setenv("DOCKERPILOT_OIDC_HMAC_SECRET", "sso-secret-for-tests")
+	t.Setenv("DOCKERPILOT_OIDC_HMAC_SECRET", "sso-secret-for-tests-32-characters!")
+	t.Setenv("DOCKERPILOT_OIDC_ADMIN_GROUP", "dockpilot-admins")
 
 	svc, err := NewService()
 	if err != nil || !svc.Enabled {
@@ -29,8 +30,9 @@ func TestExchangeSSOMapsAdminGroup(t *testing.T) {
 		"name":   "Ana",
 		"groups": []string{"dockpilot-admins"},
 		"exp":    time.Now().Add(time.Hour).Unix(),
+		"iat":    time.Now().Unix(),
 	})
-	signed, err := tok.SignedString([]byte("sso-secret-for-tests"))
+	signed, err := tok.SignedString([]byte("sso-secret-for-tests-32-characters!"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,5 +45,20 @@ func TestExchangeSSOMapsAdminGroup(t *testing.T) {
 	}
 	if _, err := svc.ExchangeSSO(signed + "x"); err == nil {
 		t.Fatal("expected reject")
+	}
+	if _, err := svc.ExchangeSSO(signed); err == nil {
+		t.Fatal("replay do ID token aceito")
+	}
+	// Without the group env var nobody becomes admin from a group name.
+	t.Setenv("DOCKERPILOT_OIDC_ADMIN_GROUP", "")
+	tok2 := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
+		"iss": "https://login.example.com", "aud": "dockpilot", "email": "bia@org.dev",
+		"groups": []string{"dockpilot-admins"}, "role": "admin",
+		"exp": time.Now().Add(time.Hour).Unix(), "iat": time.Now().Unix(),
+	})
+	signed2, _ := tok2.SignedString([]byte("sso-secret-for-tests-32-characters!"))
+	u2, err := svc.ExchangeSSO(signed2)
+	if err != nil || u2.Role != "viewer" {
+		t.Fatalf("%+v %v", u2, err)
 	}
 }

@@ -34,6 +34,10 @@ func TestLDAPBindAndGroup(t *testing.T) {
 		_, _ = c.Write(group)
 	}()
 	t.Setenv("DOCKERPILOT_OIDC_ADMIN_GROUP", "dockpilot-admins")
+	t.Setenv("DOCKERPILOT_LDAP_INSECURE", "1")
+	if _, err := DialAndLogin(ln.Addr().String(), "uid=ana,dc=example,dc=com", "", "dc=example,dc=com", "ana@org.dev"); err == nil {
+		t.Fatal("bind anônimo aceito")
+	}
 	u, err := DialAndLogin(ln.Addr().String(), "uid=ana,dc=example,dc=com", "secret", "dc=example,dc=com", "ana@org.dev")
 	if err != nil || u.Role != "admin" {
 		t.Fatalf("%+v %v", u, err)

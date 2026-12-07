@@ -12,6 +12,7 @@ import (
 	"dockerpilot/internal/dockerclient"
 	"dockerpilot/internal/gitops"
 	"dockerpilot/internal/kube"
+	"dockerpilot/internal/rbac"
 	"dockerpilot/internal/report"
 	"dockerpilot/internal/secrets"
 	"dockerpilot/internal/templates"
@@ -46,7 +47,7 @@ func registerPlatformTools(s *server.MCPServer, pool *dockerclient.Pool, aud *au
 		if svc.Git == nil {
 			return mcp.NewToolResultError("gitops indisponível"), nil
 		}
-		return text(svc.Git.Status()), nil
+		return text(gitopsView(ctx, svc.Git)), nil
 	})
 	s.AddTool(mcp.NewTool("gitops_configure",
 		mcp.WithDescription("Liga ou desliga GitOps e vincula uma stack a um repositório. Credencial e segredo de webhook não são devolvidos."),
@@ -74,12 +75,15 @@ func registerPlatformTools(s *server.MCPServer, pool *dockerclient.Pool, aud *au
 				cred = &v
 			}
 			if err := svc.Git.Upsert(gitops.LinkInput{
-				Stack: stack, Enabled: en, RepoURL: req.GetString("repo_url", ""), Branch: req.GetString("branch", ""),
+				Stack: stack, OrgID: principalOrg(ctx), Enabled: en, RepoURL: req.GetString("repo_url", ""), Branch: req.GetString("branch", ""),
 				ComposePath: req.GetString("compose_path", ""), Mode: req.GetString("mode", ""), Credential: cred,
 			}); err != nil {
 				return mcp.NewToolResultError(err.Error()), nil
 			}
 		} else {
+			if role := principalRole(ctx); role != "" && (role != "admin" || principalOrg(ctx) != "default") {
+				return mcp.NewToolResultError("só o admin da organização principal altera o GitOps global"), nil
+			}
 			in := gitops.GlobalInput{}
 			if v := req.GetString("enabled", ""); v != "" {
 				b := v == "true" || v == "1"
@@ -93,7 +97,7 @@ func registerPlatformTools(s *server.MCPServer, pool *dockerclient.Pool, aud *au
 				return mcp.NewToolResultError(err.Error()), nil
 			}
 		}
-		return text(svc.Git.Status()), nil
+		return text(gitopsView(ctx, svc.Git)), nil
 	})
 	s.AddTool(mcp.NewTool("gitops_sync", mcp.WithDescription("Busca o compose e aplica ou deixa pendente, conforme o modo da stack."), mcp.WithString("stack", mcp.Required())), func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		if blocked := mustWrite(); blocked != nil {
@@ -101,6 +105,9 @@ func registerPlatformTools(s *server.MCPServer, pool *dockerclient.Pool, aud *au
 		}
 		if svc.Git == nil {
 			return mcp.NewToolResultError("gitops indisponível"), nil
+		}
+		if svc.Git.OrgOf(req.GetString("stack", "")) != principalOrg(ctx) && orgScope(ctx) != "" {
+			return mcp.NewToolResultError("stack não encontrada"), nil
 		}
 		ev, err := svc.Git.Sync(ctx, req.GetString("stack", ""), "manual", "mcp", aud)
 		if err != nil && ev.Status == "" {
@@ -115,6 +122,9 @@ func registerPlatformTools(s *server.MCPServer, pool *dockerclient.Pool, aud *au
 		if svc.Git == nil {
 			return mcp.NewToolResultError("gitops indisponível"), nil
 		}
+		if svc.Git.OrgOf(req.GetString("stack", "")) != principalOrg(ctx) && orgScope(ctx) != "" {
+			return mcp.NewToolResultError("stack não encontrada"), nil
+		}
 		ev, err := svc.Git.Sync(ctx, req.GetString("stack", ""), "approve", "mcp", aud)
 		if err != nil && ev.Status == "" {
 			return mcp.NewToolResultError(err.Error()), nil
@@ -128,7 +138,7 @@ func registerPlatformTools(s *server.MCPServer, pool *dockerclient.Pool, aud *au
 		if aud != nil {
 			_ = aud.Append(audit.Event{At: time.Now().UTC(), Action: "secrets read", Detail: "mcp stack:" + req.GetString("stack", "")})
 		}
-		return text(svc.Secrets.List("", req.GetString("stack", ""))), nil
+		return text(svc.Secrets.List(orgScope(ctx), req.GetString("stack", ""))), nil
 	})
 	s.AddTool(mcp.NewTool("secrets_put", mcp.WithDescription("Grava ou substitui um segredo. A resposta não repete o valor."),
 		mcp.WithString("stack", mcp.Required()), mcp.WithString("name", mcp.Required()), mcp.WithString("value", mcp.Required()),
@@ -139,7 +149,7 @@ func registerPlatformTools(s *server.MCPServer, pool *dockerclient.Pool, aud *au
 		if svc.Secrets == nil {
 			return mcp.NewToolResultError("cofre indisponível"), nil
 		}
-		meta, err := svc.Secrets.Put("default", req.GetString("stack", ""), req.GetString("name", ""), req.GetString("kind", ""), req.GetString("target", ""), req.GetString("value", ""))
+		meta, err := svc.Secrets.Put(principalOrg(ctx), req.GetString("stack", ""), req.GetString("name", ""), req.GetString("kind", ""), req.GetString("target", ""), req.GetString("value", ""))
 		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
@@ -177,12 +187,16 @@ func registerPlatformTools(s *server.MCPServer, pool *dockerclient.Pool, aud *au
 		if svc.Keys == nil {
 			return mcp.NewToolResultError("chaves indisponíveis"), nil
 		}
-		token, key, err := svc.Keys.IssueGuest("default", req.GetString("name", ""), req.GetString("role", ""), atoi(req.GetString("hours", "")), splitCSV(req.GetString("stacks", "")), splitCSV(req.GetString("hosts", "")))
+		orgID, actorRole := principalOrg(ctx), principalRole(ctx)
+		if !rbac.CanGrant(actorRole, req.GetString("role", "")) {
+			return mcp.NewToolResultError("o convite não pode ter papel acima do da sua chave"), nil
+		}
+		token, key, err := svc.Keys.IssueGuest(orgID, req.GetString("name", ""), req.GetString("role", ""), atoi(req.GetString("hours", "")), splitCSV(req.GetString("stacks", "")), splitCSV(req.GetString("hosts", "")))
 		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
 		if aud != nil {
-			_ = aud.Append(audit.Event{At: time.Now().UTC(), Action: "guest invite " + key.Name, Detail: "key:" + key.ID})
+			_ = aud.Append(audit.Event{At: time.Now().UTC(), OrgID: orgID, Action: "guest invite " + key.Name, Detail: "key:" + key.ID})
 		}
 		return text(map[string]any{"token": token, "session": key}), nil
 	})
@@ -194,7 +208,15 @@ func registerPlatformTools(s *server.MCPServer, pool *dockerclient.Pool, aud *au
 			return mcp.NewToolResultError("chaves indisponíveis"), nil
 		}
 		id := req.GetString("id", "")
-		if err := svc.Keys.Revoke("default", id); err != nil {
+		orgID := principalOrg(ctx)
+		k, err := svc.Keys.Get(orgID, id)
+		if err != nil || !k.Guest {
+			return mcp.NewToolResultError("sessão não encontrada"), nil
+		}
+		if role := principalRole(ctx); role != "" && rbac.Rank(k.Role) > rbac.Rank(role) {
+			return mcp.NewToolResultError("permissão insuficiente para revogar esta sessão"), nil
+		}
+		if err := svc.Keys.Revoke(orgID, id); err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
 		return text(map[string]bool{"ok": true}), nil
@@ -208,9 +230,13 @@ func registerPlatformTools(s *server.MCPServer, pool *dockerclient.Pool, aud *au
 			return mcp.NewToolResultError(err.Error()), nil
 		}
 		id := req.GetString("id", "")
+		orgID := ""
+		if p, ok := apikey.FromContext(ctx); ok {
+			orgID = p.OrgID
+		}
 		var out []audit.Event
 		for _, ev := range all {
-			if strings.Contains(ev.Detail, "key:"+id) {
+			if audit.ForKey(ev, orgID, id) {
 				out = append(out, ev)
 			}
 		}
@@ -242,7 +268,7 @@ func registerPlatformTools(s *server.MCPServer, pool *dockerclient.Pool, aud *au
 		}
 		for name, value := range prep.Secrets {
 			if svc.Secrets != nil {
-				if _, err := svc.Secrets.Put("default", req.GetString("stack", ""), name, "env", name, value); err != nil {
+				if _, err := svc.Secrets.Put(principalOrg(ctx), req.GetString("stack", ""), name, "env", name, value); err != nil {
 					return mcp.NewToolResultError(err.Error()), nil
 				}
 			}
@@ -274,7 +300,7 @@ func registerPlatformTools(s *server.MCPServer, pool *dockerclient.Pool, aud *au
 			return mcp.NewToolResultError("comando vazio"), nil
 		}
 		if aud != nil {
-			_ = aud.Append(audit.Event{At: time.Now().UTC(), Action: "terminal cmd", Detail: req.GetString("container", "") + " " + secrets.Redact(cmd)})
+			_ = aud.Append(audit.Event{At: time.Now().UTC(), Actor: actorOf(ctx), OrgID: principalOrg(ctx), Action: "terminal cmd", Detail: req.GetString("container", "") + " " + secrets.Redact(cmd)})
 		}
 		exec, err := dc.CLI.ContainerExecCreate(ctx, req.GetString("container", ""), types.ExecConfig{
 			Cmd: []string{"/bin/sh", "-c", cmd}, AttachStdout: true, AttachStderr: true,

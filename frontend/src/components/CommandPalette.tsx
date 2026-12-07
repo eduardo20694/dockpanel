@@ -13,6 +13,9 @@ type PaletteItem = {
 
 const routes: PaletteItem[] = [
   { id: 'home', to: '/', label: 'Painel', hint: 'Visão da infraestrutura' },
+  { id: 'apps', to: '/apps', label: 'Apps', hint: 'CI/CD: repo → build → deploy' },
+  { id: 'app-new', to: '/apps/new', label: 'Nova app', hint: 'Conectar repositório ou imagem' },
+  { id: 'deploys', to: '/deploys', label: 'Deploys', hint: 'Execuções do CI/CD ao vivo' },
   { id: 'broke', to: '/broke', label: 'Algo quebrou', hint: 'Último ship e o que fazer' },
   { id: 'problems', to: '/problems', label: 'Erros', hint: 'Crash loop, OOM, exit code' },
   { id: 'containers', to: '/containers', label: 'Containers', hint: 'Start, stop, logs, terminal' },

@@ -10,6 +10,7 @@ import (
 	"dockerpilot/internal/apikey"
 	"dockerpilot/internal/audit"
 	"dockerpilot/internal/auth"
+	"dockerpilot/internal/cicd"
 	"dockerpilot/internal/dockerclient"
 	"dockerpilot/internal/envx"
 	"dockerpilot/internal/gitops"
@@ -42,6 +43,7 @@ type Server struct {
 	Kube     *kube.Set
 	Agents   *agent.Hub
 	MFA      *auth.MFAStore
+	CICD     *cicd.Engine
 	rules    []notify.Rule
 	DataDir  string
 	Router   *chi.Mux
@@ -62,6 +64,7 @@ type Deps struct {
 	Kube     *kube.Set
 	Agents   *agent.Hub
 	MFA      *auth.MFAStore
+	CICD     *cicd.Engine
 	DataDir  string
 }
 
@@ -73,6 +76,7 @@ func NewServerFromDeps(d Deps) *Server {
 		Hosts: d.Hosts, Store: d.Store, LogStore: d.LogStore, Auth: d.Auth,
 		Audit: d.Audit, Orgs: d.Orgs, Resolved: d.Resolved, DataDir: d.DataDir,
 		Keys: d.Keys, GitOps: d.GitOps, Secrets: d.Secrets, Updates: d.Updates, Kube: d.Kube, Agents: d.Agents, MFA: d.MFA,
+		CICD:   d.CICD,
 		Router: chi.NewRouter(),
 	}
 	s.routes()
@@ -90,27 +94,37 @@ func (s *Server) routes() {
 	r := s.Router
 	r.Use(s.requestIDMiddleware)
 	r.Use(s.recoverMiddleware)
-	r.Use(middleware.RealIP)
+	r.Use(realIPMiddleware)
 	r.Use(middleware.Logger)
-	r.Use(cors.Handler(cors.Options{
-		AllowedOrigins: []string{
-			"http://localhost:5173", "http://127.0.0.1:5173", "http://localhost:9090",
-		},
-		AllowedMethods:   []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
-		AllowedHeaders:   []string{"Content-Type", "Authorization", "X-Dockerpilot-Host", "X-Dockpanel-Host", "X-Request-Id"},
-		ExposedHeaders:   []string{"X-Request-Id"},
-		AllowCredentials: true,
-	}))
+	r.Use(securityHeadersMiddleware)
+	r.Use(bodyLimitMiddleware)
+	if origins := allowedOrigins(); len(origins) > 0 {
+		// Cross-origin calls only for the origins listed in DOCKERPILOT_ALLOWED_ORIGINS
+		// (the Vite dev server, for example). An empty list keeps the API same-origin.
+		r.Use(cors.Handler(cors.Options{
+			AllowedOrigins:   origins,
+			AllowedMethods:   []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
+			AllowedHeaders:   []string{"Content-Type", "Authorization", "X-Dockerpilot-Host", "X-Dockpanel-Host", "X-Request-Id"},
+			ExposedHeaders:   []string{"X-Request-Id"},
+			AllowCredentials: true,
+		}))
+	}
+	r.Use(csrfMiddleware)
 	r.Use(s.authMiddleware)
 	r.Use(s.readonlyMiddleware)
 	r.Use(s.rbacMiddleware)
+	r.Use(s.scopeMiddleware)
 	r.Use(s.auditMiddleware)
+	r.Use(redactLowRolesMiddleware)
 
 	r.Get("/metrics", s.prometheusMetrics)
 	r.Get("/api/health", s.health)
 	r.Get("/api/health/detailed", s.healthDetailed)
 	r.Get("/api/openapi.json", s.openAPISpec)
 	r.Post("/api/client-errors", s.clientErrorLog)
+
+	s.cicdRoutes()
+	s.cicdJobRoutes()
 
 	r.Get("/api/auth/config", s.authConfig)
 	r.Get("/api/auth/sso", s.authSSOConfig)
@@ -211,6 +225,7 @@ func (s *Server) routes() {
 	r.Get("/api/reports/{id}", s.getReport)
 	r.Get("/api/reports/{id}/pdf", s.getReportPDF)
 	r.Patch("/api/users/{id}", s.updateUser)
+	r.Delete("/api/users/{id}", s.deleteUser)
 	r.Get("/api/teams", s.listTeams)
 	r.Post("/api/teams", s.createTeam)
 	r.Post("/api/teams/{id}/members", s.addTeamMember)

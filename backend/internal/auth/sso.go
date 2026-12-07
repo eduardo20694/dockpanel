@@ -1,8 +1,12 @@
 package auth
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"strings"
+	"sync"
+	"time"
 
 	"dockerpilot/internal/envx"
 
@@ -35,9 +39,36 @@ func SSOConfig() SSOInfo {
 	return info
 }
 
+// ssoMaxAge bounds how old an ID token may be when it is exchanged.
+const ssoMaxAge = 10 * time.Minute
+
+var usedSSO = struct {
+	sync.Mutex
+	ids map[string]time.Time
+}{ids: map[string]time.Time{}}
+
+// rememberSSO refuses a token id seen before; ids are kept until they expire.
+func rememberSSO(id string, exp time.Time) bool {
+	usedSSO.Lock()
+	defer usedSSO.Unlock()
+	now := time.Now()
+	for k, until := range usedSSO.ids {
+		if now.After(until) {
+			delete(usedSSO.ids, k)
+		}
+	}
+	if _, seen := usedSSO.ids[id]; seen {
+		return false
+	}
+	usedSSO.ids[id] = exp
+	return true
+}
+
 // ExchangeSSO verifies an ID token and maps it to a Dockpilot user.
 // HS256 with DOCKERPILOT_OIDC_HMAC_SECRET is implemented so organizations can
 // plug a gateway that signs tokens without bundling a JWKS client.
+// The token must carry iss, aud, exp and iat, be at most 10 minutes old and
+// is accepted once.
 func (s *Service) ExchangeSSO(idToken string) (User, error) {
 	if s == nil || !s.Enabled {
 		return User{}, ErrAuthDisabled
@@ -50,12 +81,19 @@ func (s *Service) ExchangeSSO(idToken string) (User, error) {
 	if secret == "" {
 		return User{}, errors.New("defina DOCKERPILOT_OIDC_HMAC_SECRET para validar o ID token (SSO pronto para o gateway da organização)")
 	}
+	if len(secret) < minSecretLen {
+		return User{}, errors.New("DOCKERPILOT_OIDC_HMAC_SECRET precisa ter pelo menos 32 caracteres")
+	}
 	parsed, err := jwt.Parse(idToken, func(t *jwt.Token) (interface{}, error) {
-		if t.Method != jwt.SigningMethodHS256 {
-			return nil, errors.New("algoritmo inesperado")
-		}
 		return []byte(secret), nil
-	})
+	},
+		jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}),
+		jwt.WithIssuer(cfg.Issuer),
+		jwt.WithAudience(cfg.ClientID),
+		jwt.WithExpirationRequired(),
+		jwt.WithIssuedAt(),
+		jwt.WithLeeway(30*time.Second),
+	)
 	if err != nil || !parsed.Valid {
 		return User{}, errors.New("ID token inválido")
 	}
@@ -63,52 +101,80 @@ func (s *Service) ExchangeSSO(idToken string) (User, error) {
 	if !ok {
 		return User{}, errors.New("claims inválidas")
 	}
-	if iss, _ := claims["iss"].(string); iss != "" && iss != cfg.Issuer {
-		return User{}, errors.New("issuer não confere")
+	iat, err := claims.GetIssuedAt()
+	if err != nil || iat == nil || time.Since(iat.Time) > ssoMaxAge {
+		return User{}, errors.New("ID token antigo demais (iat obrigatório, até 10 minutos)")
 	}
-	if aud := claimString(claims["aud"]); aud != "" && aud != cfg.ClientID && !strings.Contains(aud, cfg.ClientID) {
-		return User{}, errors.New("audience não confere")
+	exp, _ := claims.GetExpirationTime()
+	replayID := firstClaim(claims, "jti", "nonce")
+	if replayID == "" {
+		sum := sha256.Sum256([]byte(idToken))
+		replayID = hex.EncodeToString(sum[:])
 	}
-	email := firstClaim(claims, "email", "preferred_username", "upn")
-	if email == "" {
+	if !rememberSSO(replayID, exp.Time) {
+		return User{}, errors.New("ID token já usado")
+	}
+	if v, present := claims["email_verified"]; present {
+		if b, ok := v.(bool); !ok || !b {
+			return User{}, errors.New("email não verificado no provedor")
+		}
+	}
+	email := strings.ToLower(firstClaim(claims, "email"))
+	if email == "" && envx.Bool("OIDC_ALLOW_USERNAME") {
+		email = strings.ToLower(firstClaim(claims, "preferred_username", "upn"))
+	}
+	if email == "" || !strings.Contains(email, "@") {
 		return User{}, errors.New("token sem email")
 	}
 	name := firstClaim(claims, "name")
 	if name == "" {
 		name = email
 	}
-	role := mapRole(firstClaim(claims, "role"), claimGroups(claims["groups"]))
+	roleClaim := ""
+	if envx.Bool("OIDC_TRUST_ROLE_CLAIM") {
+		roleClaim = firstClaim(claims, "role")
+	}
+	role := mapRole(roleClaim, claimGroups(claims["groups"]))
+	orgID := envx.Get("OIDC_ORG")
+	if orgID == "" {
+		orgID = "default"
+	}
 	return User{
-		ID:    "sso:" + strings.ToLower(email),
-		Email: strings.ToLower(email),
+		ID:    "sso:" + email,
+		Email: email,
 		Name:  name,
 		Role:  role,
-		OrgID: "default",
+		OrgID: orgID,
+		Src:   SrcSSO,
 	}, nil
 }
 
+// mapRole turns the gateway's groups into a role. Only groups named in
+// DOCKERPILOT_OIDC_ADMIN_GROUP, _OPERATOR_GROUP and _AUDITOR_GROUP grant
+// anything; everyone else is a viewer. The role claim counts only when
+// DOCKERPILOT_OIDC_TRUST_ROLE_CLAIM is on.
 func mapRole(role string, groups []string) string {
-	adminGroup := envx.Get("OIDC_ADMIN_GROUP")
-	if adminGroup == "" {
-		adminGroup = "dockpilot-admins"
-	}
-	opGroup := envx.Get("OIDC_OPERATOR_GROUP")
-	if opGroup == "" {
-		opGroup = "dockpilot-operators"
-	}
-	switch strings.ToLower(role) {
+	switch strings.ToLower(strings.TrimSpace(role)) {
 	case "admin", "operator", "auditor", "viewer":
-		return strings.ToLower(role)
+		return strings.ToLower(strings.TrimSpace(role))
 	}
-	for _, g := range groups {
-		switch g {
-		case adminGroup:
-			return "admin"
-		case opGroup:
-			return "operator"
+	best := "viewer"
+	rank := map[string]int{"viewer": 1, "auditor": 2, "operator": 3, "admin": 4}
+	for _, pair := range [][2]string{
+		{envx.Get("OIDC_ADMIN_GROUP"), "admin"},
+		{envx.Get("OIDC_OPERATOR_GROUP"), "operator"},
+		{envx.Get("OIDC_AUDITOR_GROUP"), "auditor"},
+	} {
+		if pair[0] == "" {
+			continue
+		}
+		for _, g := range groups {
+			if strings.TrimSpace(g) == pair[0] && rank[pair[1]] > rank[best] {
+				best = pair[1]
+			}
 		}
 	}
-	return "viewer"
+	return best
 }
 
 func firstClaim(c jwt.MapClaims, keys ...string) string {

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -29,6 +30,16 @@ func ValidatePath(p string) error {
 		return ErrBadPath
 	}
 	if strings.ContainsAny(p, "?#\\") || strings.Contains(p, "://") {
+		return ErrBadPath
+	}
+	// %2e%2e or %2f would turn back into .. or / on the daemon side.
+	if strings.Contains(p, "%") {
+		dec, err := url.PathUnescape(p)
+		if err != nil || dec != p && (strings.Contains(dec, "..") || strings.ContainsAny(dec, "?#\\%") || strings.Contains(dec, "//")) {
+			return ErrBadPath
+		}
+	}
+	if strings.Contains(p, "//") || strings.ContainsAny(p, "\x00\r\n") {
 		return ErrBadPath
 	}
 	return nil

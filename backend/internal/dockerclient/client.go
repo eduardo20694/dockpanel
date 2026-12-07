@@ -2,8 +2,11 @@ package dockerclient
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"runtime"
+
+	"dockerpilot/internal/deploy"
 
 	"github.com/docker/cli/cli/connhelper"
 	"github.com/docker/docker/client"
@@ -32,6 +35,11 @@ func defaultLocalHost() string {
 }
 
 func newWithHost(dockerHost string) (*Client, error) {
+	// Hosts come from the environment and from the hosts API; an ssh:// URL
+	// that reads as an ssh option would run commands on this machine.
+	if !deploy.SafeDockerHost(dockerHost) {
+		return nil, fmt.Errorf("DOCKER_HOST inválido: use unix://, npipe://, tcp:// ou ssh://")
+	}
 	var opts []client.Opt
 	switch {
 	case dockerHost != "" && len(dockerHost) >= 6 && dockerHost[:6] == "ssh://":

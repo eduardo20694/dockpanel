@@ -6,6 +6,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
@@ -13,6 +14,7 @@ import (
 	"errors"
 	"math/big"
 	"net"
+	"strings"
 	"sync"
 	"time"
 )
@@ -108,48 +110,95 @@ func (c *CA) ServerTLS() *tls.Config {
 type Record struct {
 	ID       string    `json:"id"`
 	Name     string    `json:"name"`
-	Token    string    `json:"-"`
+	Token    string    `json:"-"` // sha256 of the enrollment token, never the token
+	Expires  time.Time `json:"-"`
 	Used     bool      `json:"used"`
 	Revoked  bool      `json:"revoked"`
 	LastSeen time.Time `json:"lastSeen"`
 	Online   bool      `json:"online"`
 }
 
+// enrollTTL is how long a one-time enrollment token stays valid.
+const enrollTTL = 24 * time.Hour
+
+// maxPending bounds enrollment tokens waiting to be used.
+const maxPending = 256
+
 type Hub struct {
 	mu    sync.Mutex
 	ca    *CA
-	items map[string]*Record
+	items map[string]*Record // agent id -> record (enrolled)
+	tok   map[string]*Record // sha256(token) -> record (pending)
 }
 
 func NewHub(ca *CA) *Hub {
-	return &Hub{ca: ca, items: map[string]*Record{}}
+	return &Hub{ca: ca, items: map[string]*Record{}, tok: map[string]*Record{}}
+}
+
+func tokenKey(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return hexBytes(sum[:])
+}
+
+func randomHex(n int) (string, error) {
+	b := make([]byte, n)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return hexBytes(b), nil
+}
+
+func (h *Hub) prune(now time.Time) {
+	for k, rec := range h.tok {
+		if now.After(rec.Expires) || rec.Revoked {
+			delete(h.tok, k)
+		}
+	}
 }
 
 func (h *Hub) Enroll(name string) (token string, rec Record, err error) {
+	name = strings.TrimSpace(name)
 	if name == "" {
 		return "", Record{}, errors.New("nome obrigatório")
 	}
-	b := make([]byte, 16)
-	if _, err := rand.Read(b); err != nil {
+	if len(name) > 100 {
+		return "", Record{}, errors.New("nome longo demais")
+	}
+	// The id is drawn apart from the token, so listing agents leaks nothing
+	// about a token.
+	idHex, err := randomHex(8)
+	if err != nil {
 		return "", Record{}, err
 	}
-	id := "ag_" + hexBytes(b[:6])
-	token = "enroll_" + hexBytes(b)
+	secret, err := randomHex(32)
+	if err != nil {
+		return "", Record{}, err
+	}
+	token = "enroll_" + secret
+	now := time.Now()
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.items[token] = &Record{ID: id, Name: name, Token: token}
-	return token, *h.items[token], nil
+	h.prune(now)
+	if len(h.tok) >= maxPending {
+		return "", Record{}, errors.New("tokens pendentes demais; revogue ou aguarde expirar")
+	}
+	r := &Record{ID: "ag_" + idHex, Name: name, Token: tokenKey(token), Expires: now.Add(enrollTTL)}
+	h.tok[r.Token] = r
+	return token, *r, nil
 }
 
 // Exchange consumes a one-time token and returns an mTLS client certificate.
 func (h *Hub) Exchange(token string) (Issued, error) {
+	key := tokenKey(token)
 	h.mu.Lock()
-	rec := h.items[token]
+	h.prune(time.Now())
+	rec := h.tok[key]
 	if rec == nil || rec.Used || rec.Revoked {
 		h.mu.Unlock()
 		return Issued{}, errors.New("token inválido ou já usado")
 	}
 	rec.Used = true
+	delete(h.tok, key)
 	id := rec.ID
 	h.mu.Unlock()
 	issued, err := h.ca.Issue(id)
@@ -157,7 +206,6 @@ func (h *Hub) Exchange(token string) (Issued, error) {
 		return Issued{}, err
 	}
 	h.mu.Lock()
-	delete(h.items, token)
 	h.items[id] = rec
 	h.mu.Unlock()
 	return issued, nil
@@ -174,15 +222,21 @@ func (h *Hub) Touch(id string) error {
 	return nil
 }
 
+// Revoke blocks an enrolled agent, or cancels a pending enrollment by id.
 func (h *Hub) Revoke(id string) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	rec := h.items[id]
-	if rec == nil {
-		return errors.New("agente não encontrado")
+	if rec := h.items[id]; rec != nil {
+		rec.Revoked = true
+		return nil
 	}
-	rec.Revoked = true
-	return nil
+	for k, rec := range h.tok {
+		if rec.ID == id {
+			delete(h.tok, k)
+			return nil
+		}
+	}
+	return errors.New("agente não encontrado")
 }
 
 func (h *Hub) List() []Record {
@@ -191,10 +245,8 @@ func (h *Hub) List() []Record {
 	out := make([]Record, 0, len(h.items))
 	now := time.Now()
 	for _, rec := range h.items {
-		if rec.Token != "" && !rec.Used {
-			continue
-		}
 		cp := *rec
+		cp.Token = ""
 		cp.Online = !cp.Revoked && !cp.LastSeen.IsZero() && now.Sub(cp.LastSeen) < 45*time.Second
 		out = append(out, cp)
 	}

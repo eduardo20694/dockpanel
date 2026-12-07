@@ -10,6 +10,7 @@ import (
 
 	"dockerpilot/internal/apikey"
 	"dockerpilot/internal/audit"
+	"dockerpilot/internal/cicd"
 	"dockerpilot/internal/deploy"
 	"dockerpilot/internal/discover"
 	"dockerpilot/internal/dockerclient"
@@ -95,8 +96,8 @@ func main() {
 
 func buildMCP(pool *dockerclient.Pool, orgs *org.Store, aud *audit.Log, resolvedStore *resolved.Store, svc Services) *server.MCPServer {
 	s := server.NewMCPServer("dockpilot", "1.1.0",
-		server.WithInstructions("Dockpilot opera o Docker Engine (socket ou ssh://) sem exigir Portainer. Leia dockpilot_guidance se hesitar. Prefira ferramentas de leitura antes de escrever. DOCKERPILOT_READONLY bloqueia escritas de propósito. Não invente host_id: chame list_environments. Para 'o que quebrou' use what_broke. kubernetes_proxy só existe se DOCKERPILOT_K8S_API estiver definido."),
-		server.WithToolHandlerMiddleware(toolGate(aud)),
+		server.WithInstructions("Dockpilot opera o Docker Engine (socket ou ssh://) sem exigir Portainer. Leia dockpilot_guidance se hesitar. Prefira ferramentas de leitura antes de escrever. DOCKERPILOT_READONLY bloqueia escritas de propósito. Não invente host_id: chame list_environments. Para 'o que quebrou' use what_broke. Apps com CI/CD (repo → build → deploy): list_apps, list_runs, run_logs, deploy_app, rollback_app, promote_app (staging → produção, sem rebuild), apply_config (aplica variáveis sem rebuild). kubernetes_proxy só existe se DOCKERPILOT_K8S_API estiver definido."),
+		server.WithToolHandlerMiddleware(toolGate(aud, pool)),
 	)
 
 	registerListContainers(s, pool)
@@ -123,6 +124,11 @@ func buildMCP(pool *dockerclient.Pool, orgs *org.Store, aud *audit.Log, resolved
 	registerPlatformTools(s, pool, aud, svc)
 	registerOrchestratorTools(s, pool, svc.Kube)
 	registerGapTools(s)
+	var seal cicd.Sealer // a nil *secrets.Store must stay a nil interface
+	if svc.Secrets != nil {
+		seal = svc.Secrets
+	}
+	registerCICDTools(s, seal)
 	return s
 }
 
@@ -476,7 +482,13 @@ func registerDeployCompose(s *server.MCPServer, pool *dockerclient.Pool) {
 		}
 		hostID := req.GetString("host_id", pool.DefaultID())
 		dockerHost := dockerHostFor(pool, hostID)
-		path := strings.TrimSpace(req.GetString("project_path", ""))
+		if !deploy.SafeDockerHost(dockerHost) {
+			return mcp.NewToolResultError("host Docker inválido"), nil
+		}
+		path, err := deploy.CheckPathFor(dockerHost, req.GetString("project_path", ""))
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
 		path = deploy.ResolveComposePath(dockerHost, path)
 		action := req.GetString("action", "up")
 		build := req.GetString("build", "true") == "true"

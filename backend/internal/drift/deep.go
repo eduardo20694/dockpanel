@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/docker/docker/api/types"
@@ -248,17 +249,20 @@ func envDiff(want map[string]string, got []string) (missing, extra []string) {
 			gotMap[k] = v
 		}
 	}
+	// Only variable names leave this function: values are where passwords live.
 	for k, v := range want {
 		if gv, ok := gotMap[k]; !ok {
-			missing = append(missing, k+"="+v)
+			missing = append(missing, k)
 		} else if gv != v {
-			missing = append(missing, k+"="+v+" (compose) vs "+k+"="+gv+" (rodando)")
+			missing = append(missing, k+" (valor no compose difere do que está rodando)")
 		}
 	}
 	for k := range gotMap {
-		if _, ok := want[k]; !ok && strings.HasPrefix(k, "com.docker.") == false {
-			extra = append(extra, k+"="+gotMap[k])
+		if _, ok := want[k]; !ok && !strings.HasPrefix(k, "com.docker.") {
+			extra = append(extra, k)
 		}
 	}
+	sort.Strings(missing)
+	sort.Strings(extra)
 	return
 }

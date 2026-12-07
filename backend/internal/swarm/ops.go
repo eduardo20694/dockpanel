@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -219,18 +220,26 @@ func Tasks(ctx context.Context, cli *client.Client, name string) ([]TaskView, er
 	return out, nil
 }
 
+// maxServiceLogBytes bounds what one service-logs call reads into memory.
+const maxServiceLogBytes = 4 << 20
+
 func Logs(ctx context.Context, cli *client.Client, name, tail string) (string, error) {
-	if tail == "" {
-		tail = "100"
+	n, err := strconv.Atoi(strings.TrimSpace(tail))
+	if err != nil || n <= 0 {
+		n = 100
 	}
-	rc, err := cli.ServiceLogs(ctx, name, container.LogsOptions{ShowStdout: true, ShowStderr: true, Tail: tail, Timestamps: true})
+	if n > 5000 {
+		n = 5000
+	}
+	rc, err := cli.ServiceLogs(ctx, name, container.LogsOptions{ShowStdout: true, ShowStderr: true, Tail: strconv.Itoa(n), Timestamps: true})
 	if err != nil {
 		return "", err
 	}
 	defer rc.Close()
+	limited := io.LimitReader(rc, maxServiceLogBytes)
 	var buf bytes.Buffer
-	if _, err := stdcopy.StdCopy(&buf, &buf, rc); err != nil && err != io.EOF {
-		raw, _ := io.ReadAll(rc)
+	if _, err := stdcopy.StdCopy(&buf, &buf, limited); err != nil && err != io.EOF {
+		raw, _ := io.ReadAll(limited)
 		if buf.Len() == 0 && len(raw) > 0 {
 			return string(raw), nil
 		}
@@ -329,6 +338,9 @@ func DeployStack(ctx context.Context, cli *client.Client, dockerHost, name strin
 	if strings.TrimSpace(name) == "" {
 		return "", fmt.Errorf("nome da stack obrigatório")
 	}
+	if !ValidStackName(name) {
+		return "", fmt.Errorf("nome da stack inválido")
+	}
 	if _, err := exec.LookPath("docker"); err == nil {
 		dir, err := os.MkdirTemp("", "dockpilot-stack-*")
 		if err != nil {
@@ -339,7 +351,7 @@ func DeployStack(ctx context.Context, cli *client.Client, dockerHost, name strin
 		if err := os.WriteFile(path, compose, 0o644); err != nil {
 			return "", err
 		}
-		cmd := exec.CommandContext(ctx, "docker", "stack", "deploy", "-c", path, name)
+		cmd := exec.CommandContext(ctx, "docker", "stack", "deploy", "-c", path, "--", name)
 		if dockerHost != "" {
 			cmd.Env = append(os.Environ(), "DOCKER_HOST="+dockerHost)
 		}
@@ -423,9 +435,20 @@ func splitPort(raw string) (uint32, uint32, bool) {
 	return uint32(pub), uint32(tgt), true
 }
 
+// stackNameRE is what docker stack accepts as a namespace.
+var stackNameRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$`)
+
+// ValidStackName reports whether name is a safe swarm stack name.
+func ValidStackName(name string) bool {
+	return stackNameRE.MatchString(name)
+}
+
 func RemoveStack(ctx context.Context, cli *client.Client, dockerHost, name string) error {
+	if !ValidStackName(name) {
+		return fmt.Errorf("nome da stack inválido")
+	}
 	if _, err := exec.LookPath("docker"); err == nil {
-		cmd := exec.CommandContext(ctx, "docker", "stack", "rm", name)
+		cmd := exec.CommandContext(ctx, "docker", "stack", "rm", "--", name)
 		if dockerHost != "" {
 			cmd.Env = append(os.Environ(), "DOCKER_HOST="+dockerHost)
 		}

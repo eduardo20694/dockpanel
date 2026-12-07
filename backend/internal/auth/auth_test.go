@@ -5,7 +5,7 @@ import "testing"
 func TestLoginEnvAdmin(t *testing.T) {
 	t.Setenv("DOCKPANEL_ADMIN_EMAIL", "admin@test.local")
 	t.Setenv("DOCKPANEL_ADMIN_PASSWORD", "secret-pass")
-	t.Setenv("DOCKPANEL_JWT_SECRET", "unit-test-secret-key")
+	t.Setenv("DOCKPANEL_JWT_SECRET", "unit-test-secret-key-32-characters!")
 	t.Setenv("DOCKPANEL_ADMIN_NAME", "Admin")
 
 	svc, err := NewService()
@@ -43,5 +43,24 @@ func TestAuthDisabledWithoutEnv(t *testing.T) {
 	}
 	if svc.Enabled {
 		t.Fatal("expected disabled")
+	}
+}
+
+func TestExampleSecretsRefused(t *testing.T) {
+	t.Setenv("DOCKERPILOT_ADMIN_EMAIL", "admin@test.local")
+	t.Setenv("DOCKERPILOT_ADMIN_PASSWORD", "outra-senha-qualquer")
+	t.Setenv("DOCKERPILOT_JWT_SECRET", "troque-este-segredo-em-producao-min-32")
+	if _, err := NewService(); err != ErrExampleSecret {
+		t.Fatalf("segredo de exemplo: %v", err)
+	}
+	t.Setenv("DOCKERPILOT_JWT_SECRET", "unit-test-secret-key-32-characters!")
+	t.Setenv("DOCKERPILOT_ADMIN_PASSWORD", "troque-esta-senha")
+	if _, err := NewService(); err != ErrExampleSecret {
+		t.Fatalf("senha de exemplo: %v", err)
+	}
+	t.Setenv("DOCKERPILOT_ADMIN_PASSWORD", "outra-senha-qualquer")
+	t.Setenv("DOCKERPILOT_JWT_SECRET", "curto")
+	if _, err := NewService(); err != ErrWeakSecret {
+		t.Fatalf("segredo curto: %v", err)
 	}
 }

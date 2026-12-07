@@ -41,6 +41,7 @@ type User struct {
 	Role         string    `json:"role"`
 	OrgID        string    `json:"orgId"`
 	PasswordHash string    `json:"passwordHash,omitempty"`
+	Disabled     bool      `json:"disabled,omitempty"`
 	CreatedAt    time.Time `json:"createdAt"`
 }
 
@@ -77,10 +78,11 @@ func Open(dir string) (*Store, error) {
 	if dir == "" {
 		dir = "data"
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
 	s := &Store{path: filepath.Join(dir, fileName)}
+	_ = os.Chmod(s.path, 0o600)
 	raw, err := os.ReadFile(s.path)
 	if err != nil && !os.IsNotExist(err) {
 		return nil, err
@@ -277,23 +279,103 @@ func (s *Store) AddMember(teamID, userID, role string) (Membership, error) {
 	return m, nil
 }
 
+// dummyHash is compared when the email is unknown so a login takes the same
+// time whether or not the account exists.
+var dummyHash, _ = bcrypt.GenerateFromPassword([]byte("dockpilot-timing-equalizer"), bcrypt.DefaultCost)
+
 // Authenticate checks directory users. ok is false when the email is unknown
-// so the caller can keep a generic error.
+// so the caller can keep a generic error. Disabled accounts never log in.
 func (s *Store) Authenticate(email, password string) (User, bool, error) {
 	email = strings.TrimSpace(strings.ToLower(email))
 	s.mu.Lock()
+	var found *User
+	for i := range s.doc.Users {
+		if s.doc.Users[i].Email == email {
+			cp := s.doc.Users[i]
+			found = &cp
+			break
+		}
+	}
+	s.mu.Unlock()
+	if found == nil {
+		_ = bcrypt.CompareHashAndPassword(dummyHash, []byte(password))
+		return User{}, false, nil
+	}
+	if bcrypt.CompareHashAndPassword([]byte(found.PasswordHash), []byte(password)) != nil || found.Disabled {
+		return User{}, true, ErrBadPassword
+	}
+	found.PasswordHash = ""
+	return *found, true, nil
+}
+
+// SetDisabled turns an account off or back on. A disabled user's sessions stop
+// working on the next request.
+func (s *Store) SetDisabled(id string, disabled bool) (User, error) {
+	s.mu.Lock()
 	defer s.mu.Unlock()
-	for _, u := range s.doc.Users {
-		if u.Email != email {
+	for i := range s.doc.Users {
+		if s.doc.Users[i].ID != id {
 			continue
 		}
-		if bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(password)) != nil {
-			return User{}, true, ErrBadPassword
+		s.doc.Users[i].Disabled = disabled
+		if err := s.flush(); err != nil {
+			return User{}, err
 		}
+		u := s.doc.Users[i]
 		u.PasswordHash = ""
-		return u, true, nil
+		return u, nil
 	}
-	return User{}, false, nil
+	return User{}, ErrNotFound
+}
+
+// DeleteUser removes an account and its team memberships.
+func (s *Store) DeleteUser(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	idx := -1
+	for i := range s.doc.Users {
+		if s.doc.Users[i].ID == id {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return ErrNotFound
+	}
+	s.doc.Users = append(s.doc.Users[:idx], s.doc.Users[idx+1:]...)
+	kept := s.doc.Memberships[:0]
+	for _, m := range s.doc.Memberships {
+		if m.UserID != id {
+			kept = append(kept, m)
+		}
+	}
+	s.doc.Memberships = kept
+	return s.flush()
+}
+
+// User returns a directory user by id, without the password hash.
+func (s *Store) User(id string) (User, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, u := range s.doc.Users {
+		if u.ID == id {
+			u.PasswordHash = ""
+			return u, true
+		}
+	}
+	return User{}, false
+}
+
+// Team returns a team by id.
+func (s *Store) Team(id string) (Team, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, t := range s.doc.Teams {
+		if t.ID == id {
+			return t, true
+		}
+	}
+	return Team{}, false
 }
 
 func (s *Store) hasOrg(id string) bool {
@@ -337,7 +419,15 @@ func (s *Store) flush() error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(s.path, raw, 0o644)
+	// The file holds password hashes: owner-only, written atomically.
+	tmp := s.path + ".tmp"
+	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, s.path); err != nil {
+		return err
+	}
+	return os.Chmod(s.path, 0o600)
 }
 
 func newID() string {
