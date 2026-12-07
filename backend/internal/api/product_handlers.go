@@ -523,6 +523,33 @@ func (s *Server) dockerProxy(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(map[string]any{"status": status, "body": json.RawMessage(safeJSON(raw))})
 }
 
+func (s *Server) kubernetesProxy(w http.ResponseWriter, r *http.Request) {
+	var body proxyBody
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&body); err != nil {
+		http.Error(w, `{"error":"json inválido"}`, http.StatusBadRequest)
+		return
+	}
+	status, raw, err := proxy.DoKubernetes(r.Context(), body.Method, body.Path, body.Body, envx.ReadOnly())
+	if err != nil {
+		code := http.StatusBadGateway
+		if err == proxy.ErrK8sUnconfigured {
+			code = http.StatusNotImplemented
+		}
+		if err == proxy.ErrReadOnly || err == proxy.ErrBadPath {
+			code = http.StatusForbidden
+			if err == proxy.ErrBadPath {
+				code = http.StatusBadRequest
+			}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(code)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"status": status, "body": json.RawMessage(safeJSON(raw))})
+}
+
 func safeJSON(raw []byte) []byte {
 	raw = bytesTrim(raw)
 	if len(raw) == 0 {

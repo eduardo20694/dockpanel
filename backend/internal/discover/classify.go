@@ -1,4 +1,4 @@
-// Package discover identifica Docker, Podman e Swarm a partir do que o daemon responde.
+// Package discover identifica Docker, Podman, Swarm e Kubernetes a partir do que o daemon e o kubeconfig respondem.
 package discover
 
 import "strings"
@@ -64,6 +64,8 @@ func explicit(kind string) bool {
 
 func normalize(kind string) string {
 	switch strings.ToLower(strings.TrimSpace(kind)) {
+	case "k8s", "kubernetes":
+		return "kubernetes"
 	case "podman":
 		return "podman"
 	case "swarm":
@@ -119,6 +121,8 @@ func label(kind string) string {
 		return "Podman"
 	case "swarm":
 		return "Swarm"
+	case "kubernetes":
+		return "Kubernetes"
 	default:
 		return "Docker"
 	}

@@ -4,9 +4,11 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"dockerpilot/internal/discover"
 	"dockerpilot/internal/dockerclient"
+	"dockerpilot/internal/kube"
 
 	"github.com/docker/docker/client"
 )
@@ -78,8 +80,13 @@ func (s *Server) environmentView(ctx context.Context) map[string]any {
 		Capabilities []string `json:"capabilities"`
 		Manual       bool     `json:"manual"`
 	}
-	out := make([]env, 0, len(hosts))
+	out := make([]env, 0, len(hosts)+4)
+	seen := map[string]bool{}
 	for _, h := range hosts {
+		kind := strings.ToLower(strings.TrimSpace(h.Kind))
+		if kind == "kubernetes" || kind == "k8s" || h.Kubeconfig != "" {
+			continue
+		}
 		var cli *client.Client
 		if s.Hosts != nil {
 			if dc, err := s.Hosts.Get(h.ID); err == nil && dc != nil {
@@ -93,9 +100,39 @@ func (s *Server) environmentView(ctx context.Context) map[string]any {
 			HostConfig: h, DetectedKind: view.DetectedKind, Role: view.Role, Status: view.Status,
 			Detail: view.Detail, Capabilities: view.Capabilities, Manual: view.Manual,
 		})
+		seen[h.ID] = true
+	}
+	if s.Kube != nil {
+		for _, c := range s.Kube.List() {
+			if seen[c.ID] {
+				continue
+			}
+			status := c.Status
+			if status == "" {
+				status = "online"
+			}
+			detail := c.Detail
+			if c.Client == nil && detail == "" {
+				status = "offline"
+				detail = "Cluster sem cliente."
+			}
+			out = append(out, env{
+				HostConfig:   dockerclient.HostConfig{ID: c.ID, Label: c.Label, Kind: "kubernetes"},
+				DetectedKind: "kubernetes", Status: status, Detail: detail,
+				Capabilities: []string{"workloads", "pods", "services", "eventos"},
+			})
+		}
 	}
 	if out == nil {
 		out = []env{}
 	}
 	return map[string]any{"defaultHost": def, "hosts": out}
+}
+
+func (s *Server) cluster(r *http.Request) (*kube.Cluster, error) {
+	if s.Kube == nil {
+		return nil, fmt.Errorf("nenhum cluster Kubernetes configurado")
+	}
+	id := dockerclient.HostIDFromRequest(hostHeader(r), r.URL.Query().Get("host"))
+	return s.Kube.Get(id)
 }

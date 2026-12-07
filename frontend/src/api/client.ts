@@ -75,6 +75,15 @@ export const api = {
     cluster: () => request<SwarmCluster>('/swarm/discovery'),
     scan: () => request<SwarmCluster>('/swarm/discovery/scan', { method: 'POST', body: '{}' }),
   },
+  k8s: {
+    namespaces: () => request<{ namespaces: { name: string; status: string }[] }>('/k8s/namespaces'),
+    workloads: (namespace?: string) => request<{ workloads: { kind: string; namespace: string; name: string; replicas: number; ready: number; image?: string }[] }>(`/k8s/workloads${namespace ? `?namespace=${encodeURIComponent(namespace)}` : ''}`),
+    pods: (namespace?: string) => request<{ pods: { namespace: string; name: string; phase: string; restarts: number; ready: string }[] }>(`/k8s/pods${namespace ? `?namespace=${encodeURIComponent(namespace)}` : ''}`),
+    services: (namespace?: string) => request<{ services: { namespace: string; name: string; type: string; ports: string[] }[] }>(`/k8s/services${namespace ? `?namespace=${encodeURIComponent(namespace)}` : ''}`),
+    broke: (namespace?: string) => request<{ problems: { namespace: string; pod: string; reason: string; severity: string }[] }>(`/k8s/broke${namespace ? `?namespace=${encodeURIComponent(namespace)}` : ''}`),
+    scale: (body: { kind: string; namespace: string; name: string; replicas: number }) => request('/k8s/scale', { method: 'POST', body: JSON.stringify(body) }),
+    rollout: (body: { kind: string; namespace: string; name: string }) => request('/k8s/rollout', { method: 'POST', body: JSON.stringify(body) }),
+  },
   hosts: {
     list: () => request<{ defaultHost: string; hosts: { id: string; label: string; dockerHost: string; kind?: string; detectedKind?: string; role?: string; status?: string; detail?: string; capabilities?: string[] }[] }>('/hosts'),
   },

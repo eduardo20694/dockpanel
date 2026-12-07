@@ -18,9 +18,11 @@ import (
 	"dockerpilot/internal/audit"
 	"dockerpilot/internal/auth"
 	"dockerpilot/internal/collector"
+	"dockerpilot/internal/discover"
 	"dockerpilot/internal/dockerclient"
 	"dockerpilot/internal/envx"
 	"dockerpilot/internal/gitops"
+	"dockerpilot/internal/kube"
 	"dockerpilot/internal/logcenter"
 	"dockerpilot/internal/observability"
 	"dockerpilot/internal/org"
@@ -181,6 +183,15 @@ func main() {
 		defer logStore.Close()
 	}
 
+	var kubeSources []kube.Source
+	for _, target := range discover.KubeTargetsFromHosts(pool.List()) {
+		kubeSources = append(kubeSources, kube.Source{
+			ID: target.ID, Label: target.Label, Kubeconfig: target.Kubeconfig, Context: target.Context, InCluster: target.InCluster,
+		})
+	}
+	kubeSources = append(kubeSources, kube.SourcesFromEnv()...)
+	kubeSet := kube.Open(kubeSources)
+
 	mfaStore, err := auth.OpenMFA(dataDir)
 	if err != nil {
 		log.Printf("aviso: MFA desabilitado: %v", err)
@@ -195,7 +206,7 @@ func main() {
 	server := api.NewServerFromDeps(api.Deps{
 		Hosts: pool, Store: st, LogStore: logStore, Auth: authSvc,
 		Audit: auditLog, Orgs: orgs, Resolved: resolvedStore, DataDir: dataDir,
-		Keys: keys, GitOps: gitStore, Secrets: secretStore, Updates: updateSvc, Agents: agentHub, MFA: mfaStore,
+		Keys: keys, GitOps: gitStore, Secrets: secretStore, Updates: updateSvc, Kube: kubeSet, Agents: agentHub, MFA: mfaStore,
 		Pipelines: ciSvc, Nodes: nodes,
 	})
 

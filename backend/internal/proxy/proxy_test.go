@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"context"
 	"testing"
 )
 
@@ -31,5 +32,14 @@ func TestReadOnlyMethod(t *testing.T) {
 	}
 	if err := ValidateMethod("TRACE", false); err == nil {
 		t.Fatal("trace should fail")
+	}
+}
+
+func TestKubernetesUnconfigured(t *testing.T) {
+	t.Setenv("DOCKERPILOT_K8S_API", "")
+	t.Setenv("DOCKPANEL_K8S_API", "")
+	_, _, err := DoKubernetes(context.Background(), "GET", "/api/v1/pods", nil, true)
+	if err != ErrK8sUnconfigured {
+		t.Fatalf("got %v", err)
 	}
 }

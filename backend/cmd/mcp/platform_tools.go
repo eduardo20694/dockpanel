@@ -11,6 +11,7 @@ import (
 	"dockerpilot/internal/audit"
 	"dockerpilot/internal/dockerclient"
 	"dockerpilot/internal/gitops"
+	"dockerpilot/internal/kube"
 	"dockerpilot/internal/pipelines"
 	"dockerpilot/internal/report"
 	"dockerpilot/internal/secrets"
@@ -28,6 +29,7 @@ type Services struct {
 	Secrets   *secrets.Store
 	Updates   *updates.Service
 	Keys      *apikey.Store
+	Kube      *kube.Set
 }
 
 func registerPlatformTools(s *server.MCPServer, pool *dockerclient.Pool, aud *audit.Log, svc Services) {

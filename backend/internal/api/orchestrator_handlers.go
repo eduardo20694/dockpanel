@@ -3,11 +3,14 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
+	"strconv"
 
 	"dockerpilot/internal/discover"
 	"dockerpilot/internal/dockerclient"
 	"dockerpilot/internal/envx"
+	"dockerpilot/internal/kube"
 	"dockerpilot/internal/swarm"
 
 	"github.com/docker/docker/client"
@@ -362,4 +365,321 @@ func (s *Server) swarmDiscoveryScan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, s.Nodes.State())
+}
+
+func (s *Server) k8s(w http.ResponseWriter, r *http.Request) (*kube.Cluster, bool) {
+	c, err := s.cluster(r)
+	if err != nil {
+		writeErr(w, err)
+		return nil, false
+	}
+	return c, true
+}
+
+func (s *Server) k8sNamespaces(w http.ResponseWriter, r *http.Request) {
+	c, ok := s.k8s(w, r)
+	if !ok {
+		return
+	}
+	list, err := c.Namespaces(r.Context())
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, map[string]any{"namespaces": list})
+}
+
+func (s *Server) k8sWorkloads(w http.ResponseWriter, r *http.Request) {
+	c, ok := s.k8s(w, r)
+	if !ok {
+		return
+	}
+	list, err := c.Workloads(r.Context(), r.URL.Query().Get("namespace"))
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, map[string]any{"workloads": list})
+}
+
+func (s *Server) k8sPods(w http.ResponseWriter, r *http.Request) {
+	c, ok := s.k8s(w, r)
+	if !ok {
+		return
+	}
+	list, err := c.Pods(r.Context(), r.URL.Query().Get("namespace"))
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, map[string]any{"pods": list})
+}
+
+func (s *Server) k8sPodLogs(w http.ResponseWriter, r *http.Request) {
+	c, ok := s.k8s(w, r)
+	if !ok {
+		return
+	}
+	tail, _ := strconv.ParseInt(r.URL.Query().Get("tail"), 10, 64)
+	text, err := c.PodLogs(r.Context(), chi.URLParam(r, "namespace"), chi.URLParam(r, "name"), r.URL.Query().Get("container"), tail)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, map[string]string{"logs": text})
+}
+
+func (s *Server) k8sPodExec(w http.ResponseWriter, r *http.Request) {
+	if rejectReadonly(w) {
+		return
+	}
+	c, ok := s.k8s(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		Command []string `json:"command"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		http.Error(w, `{"error":"json inválido"}`, http.StatusBadRequest)
+		return
+	}
+	out, err := c.Exec(r.Context(), chi.URLParam(r, "namespace"), chi.URLParam(r, "name"), body.Command)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, map[string]string{"output": out})
+}
+
+func (s *Server) k8sPodRestart(w http.ResponseWriter, r *http.Request) {
+	if rejectReadonly(w) {
+		return
+	}
+	c, ok := s.k8s(w, r)
+	if !ok {
+		return
+	}
+	if err := c.RestartPod(r.Context(), chi.URLParam(r, "namespace"), chi.URLParam(r, "name")); err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
+func (s *Server) k8sServices(w http.ResponseWriter, r *http.Request) {
+	c, ok := s.k8s(w, r)
+	if !ok {
+		return
+	}
+	list, err := c.Services(r.Context(), r.URL.Query().Get("namespace"))
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, map[string]any{"services": list})
+}
+
+func (s *Server) k8sIngresses(w http.ResponseWriter, r *http.Request) {
+	c, ok := s.k8s(w, r)
+	if !ok {
+		return
+	}
+	list, err := c.Ingresses(r.Context(), r.URL.Query().Get("namespace"))
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, map[string]any{"ingresses": list})
+}
+
+func (s *Server) k8sConfigMaps(w http.ResponseWriter, r *http.Request) {
+	c, ok := s.k8s(w, r)
+	if !ok {
+		return
+	}
+	list, err := c.ConfigMaps(r.Context(), r.URL.Query().Get("namespace"))
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, map[string]any{"configMaps": list})
+}
+
+func (s *Server) k8sSecrets(w http.ResponseWriter, r *http.Request) {
+	c, ok := s.k8s(w, r)
+	if !ok {
+		return
+	}
+	list, err := c.Secrets(r.Context(), r.URL.Query().Get("namespace"))
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, map[string]any{"secrets": list})
+}
+
+func (s *Server) k8sScale(w http.ResponseWriter, r *http.Request) {
+	if rejectReadonly(w) {
+		return
+	}
+	c, ok := s.k8s(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		Kind      string `json:"kind"`
+		Namespace string `json:"namespace"`
+		Name      string `json:"name"`
+		Replicas  int32  `json:"replicas"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		http.Error(w, `{"error":"json inválido"}`, http.StatusBadRequest)
+		return
+	}
+	if err := c.Scale(r.Context(), body.Kind, body.Namespace, body.Name, body.Replicas); err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
+func (s *Server) k8sRollout(w http.ResponseWriter, r *http.Request) {
+	if rejectReadonly(w) {
+		return
+	}
+	c, ok := s.k8s(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		Kind      string `json:"kind"`
+		Namespace string `json:"namespace"`
+		Name      string `json:"name"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		http.Error(w, `{"error":"json inválido"}`, http.StatusBadRequest)
+		return
+	}
+	if err := c.RolloutRestart(r.Context(), body.Kind, body.Namespace, body.Name); err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
+func (s *Server) k8sUndo(w http.ResponseWriter, r *http.Request) {
+	if rejectReadonly(w) {
+		return
+	}
+	c, ok := s.k8s(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		Namespace string `json:"namespace"`
+		Name      string `json:"name"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		http.Error(w, `{"error":"json inválido"}`, http.StatusBadRequest)
+		return
+	}
+	if err := c.Undo(r.Context(), body.Namespace, body.Name); err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
+func (s *Server) k8sEvents(w http.ResponseWriter, r *http.Request) {
+	c, ok := s.k8s(w, r)
+	if !ok {
+		return
+	}
+	list, err := c.Events(r.Context(), r.URL.Query().Get("namespace"))
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, map[string]any{"events": list})
+}
+
+func (s *Server) k8sBroke(w http.ResponseWriter, r *http.Request) {
+	c, ok := s.k8s(w, r)
+	if !ok {
+		return
+	}
+	list, err := c.WhatBroke(r.Context(), r.URL.Query().Get("namespace"))
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, map[string]any{"problems": list})
+}
+
+func (s *Server) k8sApply(w http.ResponseWriter, r *http.Request) {
+	if rejectReadonly(w) {
+		return
+	}
+	c, ok := s.k8s(w, r)
+	if !ok {
+		return
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	if err != nil {
+		http.Error(w, `{"error":"corpo inválido"}`, http.StatusBadRequest)
+		return
+	}
+	var wrap struct {
+		YAML      string `json:"yaml"`
+		Namespace string `json:"namespace"`
+	}
+	ns := r.URL.Query().Get("namespace")
+	if json.Unmarshal(body, &wrap) == nil && wrap.YAML != "" {
+		body = []byte(wrap.YAML)
+		if wrap.Namespace != "" {
+			ns = wrap.Namespace
+		}
+	}
+	applied, err := c.ApplyYAML(r.Context(), body, ns)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, map[string]any{"applied": applied})
+}
+
+func (s *Server) k8sHelm(w http.ResponseWriter, r *http.Request) {
+	if rejectReadonly(w) {
+		return
+	}
+	c, ok := s.k8s(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		Release   string `json:"release"`
+		Chart     string `json:"chart"`
+		Namespace string `json:"namespace"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		http.Error(w, `{"error":"json inválido"}`, http.StatusBadRequest)
+		return
+	}
+	kubeconfig := ""
+	id := dockerclient.HostIDFromRequest(hostHeader(r), r.URL.Query().Get("host"))
+	if s.Hosts != nil {
+		for _, h := range s.Hosts.List() {
+			if h.ID == id {
+				kubeconfig = h.Kubeconfig
+			}
+		}
+	}
+	out, err := kube.HelmUpgrade(r.Context(), kubeconfig, body.Namespace, body.Release, body.Chart)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	_ = c
+	writeJSON(w, map[string]string{"output": out})
 }

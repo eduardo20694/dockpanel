@@ -13,6 +13,7 @@ import (
 	"dockerpilot/internal/discover"
 	"dockerpilot/internal/dockerclient"
 	"dockerpilot/internal/envx"
+	"dockerpilot/internal/kube"
 	"dockerpilot/internal/org"
 	"dockerpilot/internal/proxy"
 	"dockerpilot/internal/resolved"
@@ -25,10 +26,10 @@ import (
 	"github.com/mark3labs/mcp-go/server"
 )
 
-func registerProductTools(s *server.MCPServer, pool *dockerclient.Pool, orgs *org.Store, aud *audit.Log, resolvedStore *resolved.Store) {
+func registerProductTools(s *server.MCPServer, pool *dockerclient.Pool, orgs *org.Store, aud *audit.Log, resolvedStore *resolved.Store, clusters *kube.Set) {
 	registerWhatBroke(s, pool)
 	registerResolveProblem(s, resolvedStore)
-	registerListEnvironments(s, pool)
+	registerListEnvironments(s, pool, clusters)
 	registerUsersAndTeams(s, orgs)
 	registerStackWrite(s)
 	registerProxies(s, pool)
@@ -50,7 +51,7 @@ Ordem sugerida:
 3. diagnose_container / scan_problems / security_audit / scan_image (Trivy) / compose_drift.
 4. search_logs — Log Center, não só o tail ao vivo.
 5. Escritas (container_action, create_stack, update_stack, rollback_stack, docker_proxy POST) respeitam DOCKERPILOT_READONLY e devem ser confirmadas pelo operador.
-6. Ambientes suportados: Docker standalone e Docker Swarm. Não há Kubernetes; não improvise kubectl. Num Swarm, swarm_cluster mostra todos os nodes; cada node com o agente do Dockpilot vira um ambiente (host_id node-<hostname>) para containers, logs e métricas daquele node.
+6. Ambientes suportados: Docker standalone, Docker Swarm e Kubernetes (k8s_* e kubernetes_proxy, que só funciona com DOCKERPILOT_K8S_API; sem isso, diga em vez de improvisar kubectl). Num Swarm, swarm_cluster mostra todos os nodes; cada node com o agente do Dockpilot vira um ambiente (host_id node-<hostname>) para containers, logs e métricas daquele node.
 7. list_audit mostra quem mudou o quê. create_user / create_team exigem papel de admin na API; aqui o processo MCP usa o diretório local.
 8. CI/CD com git: git_repos / git_refs / git_commits / git_file / git_compare para ler o código; cicd_pipelines e cicd_run para testar, construir a imagem e fazer o deploy (compose no Docker, stack ou service no Swarm) com rollback automático; cicd_run_status para acompanhar; cicd_approve, cicd_cancel, cicd_retry e cicd_redeploy (voltar a uma versão). cicd_validate checa um .dockpilot.yml; cicd_suggest_pipeline escreve a pipeline a partir do que há no repositório. Com previews ligado, cada pull request ganha um ambiente próprio: cicd_previews lista os links e cicd_preview_remove derruba um.
    Para DevOps: cicd_wait espera o fim (e já diagnostica se falhar); cicd_diagnose explica uma falha (passo, linhas de erro, causa, flaky, commits desde o último verde); cicd_logs lê o log por passo com grep; cicd_environments mostra o que está no ar em cada alvo e cicd_rollback volta para a versão boa anterior; cicd_metrics dá as 4 métricas DORA, passos lentos e testes flaky; cicd_schedules / cicd_schedule_save / cicd_schedule_delete agendam pipelines por cron; cicd_run aceita vars.
@@ -132,20 +133,24 @@ func registerResolveProblem(s *server.MCPServer, st *resolved.Store) {
 	})
 }
 
-func registerListEnvironments(s *server.MCPServer, pool *dockerclient.Pool) {
+func registerListEnvironments(s *server.MCPServer, pool *dockerclient.Pool, clusters *kube.Set) {
 	tool := mcp.NewTool("list_environments",
-		mcp.WithDescription("Lista os ambientes e o tipo detectado (docker, podman ou swarm manager/worker), o status e o motivo. A gestão do Swarm só existe quando role é manager. Passe o id como host_id. Somente leitura."),
+		mcp.WithDescription("Lista os ambientes e o tipo detectado (docker, podman, swarm manager/worker ou kubernetes), o status e o motivo. A gestão do Swarm só existe quando role é manager. Passe o id como host_id. Somente leitura."),
 	)
 	s.AddTool(tool, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		raw, _ := json.MarshalIndent(describeEnvironments(ctx, pool), "", "  ")
+		raw, _ := json.MarshalIndent(describeEnvironments(ctx, pool, clusters), "", "  ")
 		return mcp.NewToolResultText(string(raw)), nil
 	})
 }
 
-func describeEnvironments(ctx context.Context, pool *dockerclient.Pool) []map[string]any {
+func describeEnvironments(ctx context.Context, pool *dockerclient.Pool, clusters *kube.Set) []map[string]any {
 	var out []map[string]any
 	if pool != nil {
 		for _, h := range pool.List() {
+			kind := strings.ToLower(strings.TrimSpace(h.Kind))
+			if kind == "kubernetes" || kind == "k8s" || h.Kubeconfig != "" {
+				continue
+			}
 			var cli *client.Client
 			if dc, err := pool.Get(h.ID); err == nil && dc != nil {
 				cli = dc.CLI
@@ -155,6 +160,14 @@ func describeEnvironments(ctx context.Context, pool *dockerclient.Pool) []map[st
 				"id": h.ID, "label": h.Label, "dockerHost": h.DockerHost,
 				"kind": view.Kind, "detectedKind": view.DetectedKind, "role": view.Role,
 				"status": view.Status, "detail": view.Detail, "capabilities": view.Capabilities, "manual": view.Manual,
+			})
+		}
+	}
+	if clusters != nil {
+		for _, c := range clusters.List() {
+			out = append(out, map[string]any{
+				"id": c.ID, "label": c.Label, "kind": "kubernetes", "detectedKind": "kubernetes",
+				"status": c.Status, "detail": c.Detail, "capabilities": []string{"workloads", "pods", "services", "eventos"},
 			})
 		}
 	}
@@ -419,6 +432,31 @@ func registerProxies(s *server.MCPServer, pool *dockerclient.Pool) {
 		return mcp.NewToolResultText(fmt.Sprintf("status %d\n%s", status, text)), nil
 	})
 
+	k8s := mcp.NewTool("kubernetes_proxy",
+		mcp.WithDescription("Proxy da API Kubernetes quando DOCKERPILOT_K8S_API (e opcionalmente DOCKERPILOT_K8S_TOKEN) estão definidos. Sem isso, recuse a operação e explique que o cluster não está configurado — não invente um kubeconfig. path começa com /, sem .. nem query string. Somente GET/HEAD em modo somente leitura."),
+		mcp.WithString("method", mcp.Required(), mcp.Description("GET, HEAD, POST, PUT, PATCH ou DELETE")),
+		mcp.WithString("path", mcp.Required(), mcp.Description("caminho, ex: /api/v1/namespaces")),
+		mcp.WithString("body", mcp.Description("JSON cru")),
+	)
+	s.AddTool(k8s, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		method, err := req.RequireString("method")
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
+		path, err := req.RequireString("path")
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
+		status, raw, err := proxy.DoKubernetes(ctx, method, path, []byte(req.GetString("body", "")), envx.ReadOnly())
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
+		text := string(raw)
+		if len(text) > 8000 {
+			text = text[:8000] + "\n…(truncado)"
+		}
+		return mcp.NewToolResultText(fmt.Sprintf("status %d\n%s", status, text)), nil
+	})
 }
 
 func registerAuditTool(s *server.MCPServer, aud *audit.Log) {

@@ -38,6 +38,7 @@ const Access = lazy(() => import('./pages/Access'))
 const Templates = lazy(() => import('./pages/Templates'))
 const Report = lazy(() => import('./pages/Report'))
 const Swarm = lazy(() => import('./pages/Swarm'))
+const Kubernetes = lazy(() => import('./pages/Kubernetes'))
 const Identity = lazy(() => import('./pages/Identity'))
 const Agents = lazy(() => import('./pages/Agents'))
 const Observe = lazy(() => import('./pages/Observe'))
@@ -128,6 +129,7 @@ function AppRoutes() {
         <Route path="/arquivos" element={<Files />} />
         <Route path="/stacks" element={<Stacks />} />
         <Route path="/swarm" element={<Swarm />} />
+        <Route path="/kubernetes" element={<Kubernetes />} />
         <Route path="/security" element={<Security />} />
         <Route path="/alerts" element={<Alerts />} />
         <Route path="/containers" element={<Containers />} />

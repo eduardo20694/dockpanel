@@ -52,6 +52,9 @@ export const IconLayers: Icon = (p) => (
 export const IconSwarm: Icon = (p) => (
   <svg {...base(p)}><path d="M12 2.5l4 2.3v4.6l-4 2.3-4-2.3V4.8z" /><path d="M7 12.3l4 2.3v4.6l-4 2.3-4-2.3v-4.6z" /><path d="M17 12.3l4 2.3v4.6l-4 2.3-4-2.3v-4.6z" /></svg>
 )
+export const IconKube: Icon = (p) => (
+  <svg {...base(p)}><path d="M12 2.5l8 3.9 2 8.6-5.6 6.9H7.6L2 15l2-8.6z" /><circle cx="12" cy="12" r="2.6" /><path d="M12 6v3.4M12 14.6V18M6.6 9.4l3 1.4M14.4 13.2l3 1.4M17.4 9.4l-3 1.4M9.6 13.2l-3 1.4" /></svg>
+)
 export const IconSync: Icon = (p) => (
   <svg {...base(p)}><path d="M21 12a9 9 0 01-15.5 6.3L3 16" /><path d="M3 12a9 9 0 0115.5-6.3L21 8" /><path d="M21 3v5h-5M3 21v-5h5" /></svg>
 )

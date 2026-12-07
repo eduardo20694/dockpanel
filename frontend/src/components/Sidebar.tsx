@@ -48,7 +48,8 @@ export default function Sidebar() {
   const { collapsed, toggle } = useCollapsed()
   const manager = hosts.some((h) => h.kind === 'swarm' && h.role === 'manager') || (hostKind === 'swarm' && hostRole === 'manager')
 
-  const visible = (items: NavItem[]) => items.filter((it) => !it.swarm || manager)
+  const kube = hosts.some((h) => h.kind === 'kubernetes' || h.kind === 'k8s')
+  const visible = (items: NavItem[]) => items.filter((it) => (!it.swarm || manager) && (!it.kube || kube))
 
   // Keep the current screen in view. Runs again when the Swarm entry appears,
   // since it shifts everything below it once the host list arrives.
@@ -57,7 +58,7 @@ export default function Sidebar() {
       document.querySelectorAll('.sidebar .nav-item-active').forEach((el) => el.scrollIntoView({ block: 'nearest' })),
     )
     return () => cancelAnimationFrame(id)
-  }, [location.pathname, manager])
+  }, [location.pathname, manager, kube])
 
   const panel = (
     <div className="sidebar">

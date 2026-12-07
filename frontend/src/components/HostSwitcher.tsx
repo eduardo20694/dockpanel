@@ -4,6 +4,8 @@ const kindLabel: Record<string, string> = {
   docker: 'Docker',
   podman: 'Podman',
   swarm: 'Swarm',
+  kubernetes: 'Kubernetes',
+  k8s: 'Kubernetes',
   auto: 'detectando',
 }
 

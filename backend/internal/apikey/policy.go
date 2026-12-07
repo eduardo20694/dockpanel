@@ -21,6 +21,7 @@ var mutatingTools = map[string]string{
 	"resolve_problem":      "/api/system/problems/resolve",
 	"log_retention":        "/api/logs/incidents/retention",
 	"docker_proxy":         "/api/proxy/docker",
+	"kubernetes_proxy":     "/api/proxy/kubernetes",
 	"gitops_configure":     "/api/gitops",
 	"gitops_sync":          "/api/gitops/sync",
 	"gitops_approve":       "/api/gitops/approve",
@@ -42,6 +43,13 @@ var mutatingTools = map[string]string{
 	"swarm_config_delete":  "/api/swarm/configs/x",
 	"swarm_stack_deploy":   "/api/swarm/stacks",
 	"swarm_stack_remove":   "/api/swarm/stacks/x",
+	"k8s_scale":            "/api/k8s/scale",
+	"k8s_rollout":          "/api/k8s/rollout",
+	"k8s_undo":             "/api/k8s/undo",
+	"k8s_apply":            "/api/k8s/apply",
+	"k8s_helm":             "/api/k8s/helm",
+	"k8s_pod_exec":         "/api/k8s/pods/x/exec",
+	"k8s_pod_restart":      "/api/k8s/pods/x/restart",
 	"cicd_run":             "/api/cicd/pipelines/x/run",
 	"cicd_cancel":          "/api/cicd/runs/x/cancel",
 	"cicd_approve":         "/api/cicd/runs/x/approve",
@@ -62,12 +70,12 @@ var stackTools = map[string]bool{
 	"deploy_template": true,
 }
 
-// AllowTool aplica o papel gravado na chave. docker_proxy
+// AllowTool aplica o papel gravado na chave. docker_proxy e kubernetes_proxy
 // podem ser leitura; o proxy interno ainda recusa métodos de escrita no modo somente leitura.
 func AllowTool(p Principal, name string) error {
 	path := "/api/containers/"
 	method := "GET"
-	if pth, ok := mutatingTools[name]; ok && name != "docker_proxy" && name != "log_retention" {
+	if pth, ok := mutatingTools[name]; ok && name != "docker_proxy" && name != "kubernetes_proxy" && name != "log_retention" {
 		path = pth
 		method = "POST"
 	}

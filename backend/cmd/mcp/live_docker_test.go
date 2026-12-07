@@ -88,13 +88,14 @@ func TestLiveDockerTools(t *testing.T) {
 		{"resolve_problem", map[string]any{"container_id": "ad86069fc61e", "reason": "parou com erro", "name": "dp-exit"}, "marcado"},
 		{"create_user", map[string]any{"email": "ops@dockpilot.dev", "password": "senha-forte", "role": "operator", "name": "Ops"}, "ops@"},
 		{"docker_proxy", map[string]any{"method": "GET", "path": "/info"}, "status"},
+		{"kubernetes_proxy", map[string]any{"method": "GET", "path": "/api/v1/pods"}, "não configurado"},
 		{"create_stack", map[string]any{"project": "demo", "project_path": dir + "/stack", "compose": "services:\n  nap:\n    image: busybox:1.36\n    command: [\"sleep\", \"30\"]\n"}, "revisão"},
 	}
 	var failed int
 	for _, call := range calls {
 		out, isErr, err := callTool(t, c, call.name, call.args)
 		ok := err == nil
-		if isErr {
+		if isErr && call.name != "kubernetes_proxy" {
 			ok = false
 		}
 		if call.want != "" && !strings.Contains(out, call.want) {

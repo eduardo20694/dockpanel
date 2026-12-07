@@ -12,9 +12,11 @@ import (
 	"dockerpilot/internal/apikey"
 	"dockerpilot/internal/audit"
 	"dockerpilot/internal/deploy"
+	"dockerpilot/internal/discover"
 	"dockerpilot/internal/dockerclient"
 	"dockerpilot/internal/envx"
 	"dockerpilot/internal/gitops"
+	"dockerpilot/internal/kube"
 	"dockerpilot/internal/org"
 	"dockerpilot/internal/pipelines"
 	"dockerpilot/internal/resolved"
@@ -62,6 +64,14 @@ func main() {
 	gitStore, _ := gitops.Open(dataDir)
 	sec, _ := secrets.Open(dataDir)
 	upd, _ := updates.Open(dataDir)
+	var kubeSources []kube.Source
+	for _, target := range discover.KubeTargetsFromHosts(pool.List()) {
+		kubeSources = append(kubeSources, kube.Source{
+			ID: target.ID, Label: target.Label, Kubeconfig: target.Kubeconfig, Context: target.Context, InCluster: target.InCluster,
+		})
+	}
+	kubeSources = append(kubeSources, kube.SourcesFromEnv()...)
+	kubeSet := kube.Open(kubeSources)
 	if c, err := pool.Get(pool.DefaultID()); err == nil && c != nil && upd != nil {
 		upd.Engine = updates.NewDockerEngine(c.CLI)
 	}
@@ -85,7 +95,7 @@ func main() {
 		}
 	}
 
-	s := buildMCP(pool, orgs, aud, resolvedStore, Services{Pipelines: ci, Git: gitStore, Secrets: sec, Updates: upd, Keys: keys})
+	s := buildMCP(pool, orgs, aud, resolvedStore, Services{Pipelines: ci, Git: gitStore, Secrets: sec, Updates: upd, Keys: keys, Kube: kubeSet})
 
 	if addr := strings.TrimSpace(envx.Get("MCP_ADDR")); addr != "" {
 		if err := serveHTTP(addr, s, dataDir, aud); err != nil {
@@ -100,7 +110,7 @@ func main() {
 
 func buildMCP(pool *dockerclient.Pool, orgs *org.Store, aud *audit.Log, resolvedStore *resolved.Store, svc Services) *server.MCPServer {
 	s := server.NewMCPServer("dockpilot", "1.1.0",
-		server.WithInstructions("Dockpilot opera o Docker Engine (socket ou ssh://) sem exigir Portainer. Leia dockpilot_guidance se hesitar. Prefira ferramentas de leitura antes de escrever. DOCKERPILOT_READONLY bloqueia escritas de propósito. Não invente host_id: chame list_environments. Para 'o que quebrou' use what_broke. Docker standalone e Docker Swarm são os ambientes suportados. CI/CD: cicd_pipelines, cicd_run e cicd_run_status; git: git_repos, git_commits, git_file."),
+		server.WithInstructions("Dockpilot opera o Docker Engine (socket ou ssh://) sem exigir Portainer. Leia dockpilot_guidance se hesitar. Prefira ferramentas de leitura antes de escrever. DOCKERPILOT_READONLY bloqueia escritas de propósito. Não invente host_id: chame list_environments. Para 'o que quebrou' use what_broke. Docker standalone, Docker Swarm e Kubernetes são os ambientes suportados; kubernetes_proxy só existe se DOCKERPILOT_K8S_API estiver definido. CI/CD: cicd_pipelines, cicd_run e cicd_run_status; git: git_repos, git_commits, git_file."),
 		server.WithToolHandlerMiddleware(toolGate(aud)),
 	)
 
@@ -123,11 +133,11 @@ func buildMCP(pool *dockerclient.Pool, orgs *org.Store, aud *audit.Log, resolved
 	registerSecurityAuditTool(s, pool)
 	registerDeepDriftTool(s, pool)
 	registerSearchLogs(s)
-	registerProductTools(s, pool, orgs, aud, resolvedStore)
+	registerProductTools(s, pool, orgs, aud, resolvedStore, svc.Kube)
 	registerCoverageTools(s, pool)
 	registerPlatformTools(s, pool, aud, svc)
 	registerPipelineTools(s, svc.Pipelines)
-	registerOrchestratorTools(s, pool)
+	registerOrchestratorTools(s, pool, svc.Kube)
 	registerGapTools(s)
 	return s
 }

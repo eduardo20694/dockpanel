@@ -1,6 +1,6 @@
 # Dockpilot
 
-Painel e servidor MCP para operar Docker standalone e Docker Swarm em organizações. Roda no host, fala com o socket ou com `ssh://`, e não precisa de um Portainer no meio.
+Painel e servidor MCP para operar Docker em organizações. Roda no host, fala com o socket ou com `ssh://`, e não precisa de um Portainer no meio.
 
 O módulo Go é `dockerpilot`. O binário do painel é `dockerpilot` e o do MCP é `dockerpilot-mcp`. Variáveis `DOCKERPILOT_*` são as oficiais. `DOCKPANEL_*` continua valendo quando a nova não está definida, e o header `X-Dockpanel-Host` ainda é aceito ao lado de `X-Dockerpilot-Host`.
 
@@ -8,9 +8,9 @@ O módulo Go é `dockerpilot`. O binário do painel é `dockerpilot` e o do MCP 
 
 O [Portainer MCP](https://github.com/portainer/portainer-mcp) expõe a API do Portainer. Ele é forte se a organização já vive dentro do Portainer (Edge, Helm, GitOps, centenas de rotas geradas do OpenAPI). Ele também pede uma instância Portainer, uma API key por pessoa e, por padrão, devolve um guia na primeira chamada antes de executar a ferramenta.
 
-O Dockpilot cobre as mesmas áreas que importam para operar containers — vários ambientes, usuários e times, RBAC, stack com atualização e rollback, modo somente leitura, proxy Docker — e acrescenta o que o Portainer MCP não faz: diagnóstico, “algo quebrou”, auditoria de segurança, CVE com Trivy, drift de compose, Log Center, alertas, safe prune, backup de volume e trilha de auditoria. As descrições das ferramentas são escritas para o modelo, sem bloquear a primeira chamada.
+O Dockpilot cobre as mesmas áreas que importam para operar containers — vários ambientes, usuários e times, RBAC, stack com atualização e rollback, modo somente leitura, proxy Docker e Kubernetes quando faz sentido — e acrescenta o que o Portainer MCP não faz: diagnóstico, “algo quebrou”, auditoria de segurança, CVE com Trivy, drift de compose, Log Center, alertas, safe prune, backup de volume e trilha de auditoria. As descrições das ferramentas são escritas para o modelo, sem bloquear a primeira chamada.
 
-Não reimplementamos Edge nem o catálogo inteiro de ~380 rotas do Portainer, e Kubernetes fica de fora: o Dockpilot é só para Docker standalone e Docker Swarm. Quem precisa administrar o produto Portainer continua no Portainer MCP. Quem precisa operar o Docker da organização usa o Dockpilot.
+Não reimplementamos Edge, Helm nem o catálogo inteiro de ~380 rotas do Portainer. Quem precisa administrar o produto Portainer continua no Portainer MCP. Quem precisa operar o Docker da organização usa o Dockpilot.
 
 ## Comparação
 
@@ -24,17 +24,20 @@ Não reimplementamos Edge nem o catálogo inteiro de ~380 rotas do Portainer, e 
 | Rollback de stack | Depende do fluxo GitOps | Revisão local + ship registrado |
 | Somente leitura | `PORTAINER_READ_ONLY` | `DOCKERPILOT_READONLY` (API e MCP) |
 | Proxy Docker | Sim, pelo endpoint Portainer | Sim, direto na Engine API, com guarda de path |
+| Proxy Kubernetes | Sim | Sim, se `DOCKERPILOT_K8S_API` existir; senão explica que não está configurado |
 | SSO | API key do Portainer | OIDC (issuer, client id, HMAC ou gateway) |
 | Docker standalone | Pela API do Portainer | Socket ou `ssh://`, containers, compose, logs, terminal |
 | Docker Swarm | Pela API do Portainer | Nativo: nós, serviços, tasks, logs, secrets, configs, escala, rolling update, rollback e stacks |
+| Kubernetes | Proxy da API | Nativo: kubeconfig ou service account, vários clusters, workloads, pods, services, ingress, configmaps, secrets (só nomes), escala, rollout, undo, eventos, YAML, Helm e “o que quebrou” |
 
 ## Frente a Arcane, Dockhand e Portainer
 
 | | Arcane | Dockhand | Portainer | Dockpilot |
 |---|---|---|---|---|
-| Foco | Painel Docker moderno | Painel Docker leve | Plataforma com Edge, Swarm e K8s pela UI | Operação e MCP no host |
+| Foco | Painel Docker moderno | Painel Docker leve | Plataforma com Edge e Swarm/K8s pela UI | Operação e MCP no host |
 | Swarm | Parcial, quando exposto pela API | Não é o centro | Completo na UI | Completo na API, na UI e no MCP |
-| MCP | Não | Não | Portainer MCP, na frente do Portainer | MCP direto na Engine e no Swarm |
+| Kubernetes | Não é o produto | Não é o produto | UI e proxy | Cliente nativo, vários clusters, diagnóstico |
+| MCP | Não | Não | Portainer MCP, na frente do Portainer | MCP direto na Engine, no Swarm e no Kubernetes |
 | GitOps, cofre, chaves por pessoa | Não nesse formato | Não | Mais no Business | Sim, no mesmo binário |
 | “O que quebrou” | Não | `/broke` + `what_broke`: último ship, restarts, Log Center |
 | Auditoria de segurança | Não é o foco | Privileged, `:latest`, portas, root |
@@ -91,7 +94,7 @@ DOCKERPILOT_JWT_SECRET=<segredo-com-32-ou-mais>
 DOCKERPILOT_HOSTS=[{"id":"local","label":"Docker","dockerHost":""}]
 ```
 
-Opcionais: `DOCKERPILOT_SECRETS_KEY` (cofre e credenciais de git), `DOCKERPILOT_PUBLIC_URL`, `DOCKERPILOT_CI_WORKERS`, `DOCKERPILOT_READONLY=1`, `DOCKERPILOT_OIDC_ISSUER`, `DOCKERPILOT_OIDC_CLIENT_ID`, `DOCKERPILOT_OIDC_HMAC_SECRET`, `DOCKERPILOT_OIDC_ADMIN_GROUP`, `DOCKERPILOT_CPU_USD_HOUR`, `DOCKERPILOT_MEM_GB_USD_HOUR`, `DOCKERPILOT_DATA_DIR`, `DOCKERPILOT_COMPOSE_PATH`, `DOCKERPILOT_LOG_RETENTION_DAYS`, `DOCKERPILOT_TRIVY_CA`.
+Opcionais: `DOCKERPILOT_SECRETS_KEY` (cofre e credenciais de git), `DOCKERPILOT_PUBLIC_URL`, `DOCKERPILOT_CI_WORKERS`, `DOCKERPILOT_READONLY=1`, `DOCKERPILOT_OIDC_ISSUER`, `DOCKERPILOT_OIDC_CLIENT_ID`, `DOCKERPILOT_OIDC_HMAC_SECRET`, `DOCKERPILOT_OIDC_ADMIN_GROUP`, `DOCKERPILOT_K8S_API`, `DOCKERPILOT_K8S_TOKEN`, `DOCKERPILOT_CPU_USD_HOUR`, `DOCKERPILOT_MEM_GB_USD_HOUR`, `DOCKERPILOT_DATA_DIR`, `DOCKERPILOT_COMPOSE_PATH`, `DOCKERPILOT_LOG_RETENTION_DAYS`, `DOCKERPILOT_TRIVY_CA`.
 
 O scan de CVE usa o binário `trivy` se ele estiver no PATH; sem ele, roda o container `aquasec/trivy` e guarda a base no volume `dockerpilot-trivy-cache`. Em rede que inspeciona TLS (proxy corporativo), aponte `DOCKERPILOT_TRIVY_CA` para um arquivo PEM no host do Docker com o CA da empresa: ele entra no container somado aos CAs públicos, então os registries comuns continuam funcionando.
 
@@ -143,11 +146,11 @@ O MCP:
 cd backend && go build -o dockerpilot-mcp ./cmd/mcp
 ```
 
-Ferramentas novas em relação ao painel antigo: `list_environments`, `list_users`, `create_user`, `list_teams`, `create_team`, `add_team_member`, `create_stack`, `update_stack`, `rollback_stack`, `docker_proxy`, `what_broke`, `resolve_problem`, `list_audit`, `cost_insights`, `dockpilot_guidance`. As ferramentas de diagnóstico, Trivy, drift, prune, backup e logs continuam.
+Ferramentas novas em relação ao painel antigo: `list_environments`, `list_users`, `create_user`, `list_teams`, `create_team`, `add_team_member`, `create_stack`, `update_stack`, `rollback_stack`, `docker_proxy`, `kubernetes_proxy`, `what_broke`, `resolve_problem`, `list_audit`, `cost_insights`, `dockpilot_guidance`. As ferramentas de diagnóstico, Trivy, drift, prune, backup e logs continuam.
 
 ## Descoberta do ambiente
 
-Com `kind` vazio ou `auto` em `DOCKERPILOT_HOSTS`, o Dockpilot lê o daemon. Sem Swarm, a experiência é Docker ou Podman (pelo socket `podman.sock` ou pelo nome que o daemon anuncia). Com Swarm ativo, um manager abre a gestão; um worker mostra o motivo e esconde essa gestão. `kind` (`docker`, `swarm`, `podman`) continua valendo quando a detecção não basta. Uma entrada antiga com `kind: kubernetes` é ignorada com um aviso no log. O seletor mostra tipo, papel, status e o motivo. `list_environments` devolve o mesmo. Num manager de Swarm com o agente instalado (veja *Subir num Docker Swarm*), cada node do cluster entra no seletor sozinho.
+Com `kind` vazio ou `auto` em `DOCKERPILOT_HOSTS`, o Dockpilot lê o daemon. Sem Swarm, a experiência é Docker ou Podman (pelo socket `podman.sock` ou pelo nome que o daemon anuncia). Com Swarm ativo, um manager abre a gestão; um worker mostra o motivo e esconde essa gestão. Um kubeconfig vira um ambiente por contexto. A conta de serviço em `/var/run/secrets/kubernetes.io/serviceaccount` entra sozinha. `kind`, `context` e `DOCKERPILOT_KUBECONFIG` continuam valendo quando a detecção não basta ou quando há mais de um contexto. O seletor mostra tipo, papel, status e o motivo. `list_environments` devolve o mesmo. Num manager de Swarm com o agente instalado (veja *Subir num Docker Swarm*), cada node do cluster entra no seletor sozinho.
 
 ## CI/CD com git
 

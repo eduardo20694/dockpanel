@@ -1,7 +1,7 @@
 import {
   IconActivity, IconAlert, IconArrowUp, IconBell, IconBox, IconBuilding, IconCode, IconDisk, IconFingerprint,
   IconFolder, IconGitBranch, IconGrid, IconImage, IconKey, IconLayers, IconLock, IconLogs, IconMegaphone,
-  IconNetwork, IconClock, IconRepo, IconReport, IconRocket, IconSatellite, IconShield, IconSwarm, IconSync,
+  IconNetwork, IconClock, IconRepo, IconReport, IconRocket, IconSatellite, IconShield, IconSwarm, IconSync, IconKube,
   IconTelescope, IconTemplate, IconTrash, IconZap, type Icon,
 } from '../components/icons'
 
@@ -11,6 +11,8 @@ export interface NavItem {
   icon: Icon
   /** Only for a Swarm manager. */
   swarm?: boolean
+  /** Only when a Kubernetes cluster is configured. */
+  kube?: boolean
 }
 
 export interface NavGroup {
@@ -41,6 +43,7 @@ export const navGroups: NavGroup[] = [
       { to: '/deploy', label: 'Deploy', icon: IconRocket },
       { to: '/stacks', label: 'Stacks', icon: IconLayers },
       { to: '/swarm', label: 'Swarm', icon: IconSwarm, swarm: true },
+      { to: '/kubernetes', label: 'Kubernetes', icon: IconKube, kube: true },
       { to: '/gitops', label: 'GitOps', icon: IconSync },
       { to: '/templates', label: 'Templates', icon: IconTemplate },
       { to: '/atualizacoes', label: 'Atualizações', icon: IconArrowUp },
