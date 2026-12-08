@@ -1,5 +1,6 @@
-// The pipeline editor: CodeMirror with YAML highlighting, completion for the
-// .dockpilot.yml schema and the server's validation shown on each line.
+// The YAML editor: CodeMirror with YAML highlighting, completion for the
+// .dockpilot.yml schema (pipelines) and the server's validation on each line.
+// The Swarm stack editor uses it for compose, without the pipeline keys.
 // Loaded on demand (React.lazy) so the editor only costs when it is opened.
 
 import { useEffect, useRef } from 'react'
@@ -45,6 +46,8 @@ interface Props {
   ariaLabel?: string
   /** Moves the cursor to this line when it changes. */
   focusLine?: { line: number; at: number }
+  /** Completion for the .dockpilot.yml keys; off for other documents (compose). */
+  completion?: boolean
 }
 
 // ── schema ────────────────────────────────────────────────────────────────
@@ -245,8 +248,8 @@ const theme = EditorView.theme(
     '&.cm-focused': { outline: 'none' },
     '.cm-scroller': { lineHeight: '1.7' },
     '.cm-content': { padding: '12px 0', caretColor: '#a597ff' },
-    '.cm-gutters': { backgroundColor: 'transparent', color: '#4d5468', border: 'none', paddingLeft: '6px' },
-    '.cm-activeLineGutter': { backgroundColor: 'transparent', color: '#9aa2b8' },
+    '.cm-gutters': { backgroundColor: 'transparent', color: '#7e8599', border: 'none', paddingLeft: '6px' },
+    '.cm-activeLineGutter': { backgroundColor: 'transparent', color: '#c3c8d6' },
     '.cm-activeLine': { backgroundColor: 'rgba(255, 255, 255, 0.035)' },
     '.cm-cursor': { borderLeftColor: '#a597ff', borderLeftWidth: '2px' },
     '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground': { backgroundColor: 'rgba(139, 123, 255, 0.28)' },
@@ -265,13 +268,13 @@ const theme = EditorView.theme(
     '.cm-lintRange-error': { backgroundImage: 'none', textDecoration: 'underline wavy #fb7185', textUnderlineOffset: '4px', textDecorationSkipInk: 'none' },
     '.cm-lint-marker-error': { content: 'none' },
     '.cm-foldPlaceholder': { backgroundColor: 'rgba(255,255,255,.06)', border: 'none', color: '#a6acbd' },
-    '.cm-placeholder': { color: '#4d5468' },
+    '.cm-placeholder': { color: '#7e8599' },
     '.cm-panels': { backgroundColor: '#0d1017', color: '#dfe3ee' },
   },
   { dark: true },
 )
 
-export default function YamlEditor({ value, onChange, lint, placeholder, minHeight = 360, ariaLabel, focusLine }: Props) {
+export default function YamlEditor({ value, onChange, lint, placeholder, minHeight = 360, ariaLabel, focusLine, completion = true }: Props) {
   const host = useRef<HTMLDivElement>(null)
   const view = useRef<EditorView | null>(null)
   const onChangeRef = useRef(onChange)
@@ -296,7 +299,7 @@ export default function YamlEditor({ value, onChange, lint, placeholder, minHeig
       EditorState.tabSize.of(2),
       yaml(),
       syntaxHighlighting(classHighlighter),
-      autocompletion({ override: [complete], activateOnTyping: true, icons: false }),
+      autocompletion({ override: completion ? [complete] : [], activateOnTyping: completion, icons: false }),
       lintGutter(),
       linter(
         async (v): Promise<Diagnostic[]> => {

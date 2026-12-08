@@ -137,7 +137,7 @@ func main() {
 // mcpInstructions tells the agent what this panel offers; the CI/CD part
 // follows the delivery mode, so an agent never reaches for tools that are off.
 func mcpInstructions(mode delivery.Mode) string {
-	parts := []string{"Dockpilot opera o Docker Engine (socket ou ssh://) sem exigir Portainer. Leia dockpilot_guidance se hesitar. Prefira ferramentas de leitura antes de escrever. DOCKERPILOT_READONLY bloqueia escritas de propósito. Não invente host_id: chame list_environments. Para 'o que quebrou' use what_broke. Stacks: create_stack, update_stack e rollback_stack (no Swarm, o compose decide o node com deploy.placement)."}
+	parts := []string{"Dockpilot opera o Docker Engine (socket ou ssh://) sem exigir Portainer. Leia dockpilot_guidance se hesitar. Prefira ferramentas de leitura antes de escrever. DOCKERPILOT_READONLY bloqueia escritas de propósito. Não invente host_id: chame list_environments. Para 'o que quebrou' use what_broke. Stacks com docker compose: create_stack, update_stack e rollback_stack. Stacks do Swarm (o compose decide o node com deploy.placement): swarm_stack_compose abre o compose de uma stack rodando, mesmo vinda do Portainer ou do CLI; swarm_stack_deploy sobe e recusa placement que nenhum node atende; swarm_stack_revisions e swarm_stack_rollback voltam versões."}
 	if mode.Has(delivery.Apps) {
 		parts = append(parts, "CI/CD por Apps (repo → build → deploy): list_apps, list_runs, run_logs, deploy_app, rollback_app, promote_app (staging → produção, sem rebuild), apply_config (aplica variáveis sem rebuild).")
 	}

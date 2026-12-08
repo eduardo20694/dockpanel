@@ -1,6 +1,6 @@
 import type { ContainerSummary, ImageSummary, VolumeSummary, NetworkSummary, NetworkInspect, StatFrame } from '../types'
 import { prefGet } from '../lib/prefs'
-import type { SwarmCluster } from './swarmTypes'
+import type { SwarmCluster, SwarmStackCurrent, SwarmStackResult, SwarmStackRevision } from './swarmTypes'
 import type { CIEnvironment, CIMetrics, CIOverview, CIRun, Diagnosis, GitCommit, GitRepo, LogChunk, Pipeline, PipelineInput, PipelineSuggestion, PreviewEnv, RemoteRef, RepoInput, RollbackResult, Schedule, ScheduleInput, ScheduleView, SpecPreview, TreeEntry, ValidateResult } from './pipelineTypes'
 
 const BASE = '/api'
@@ -24,9 +24,21 @@ export async function request<T>(path: string, opts: RequestInit = {}): Promise<
   })
   const body = await res.json().catch(() => ({}))
   if (!res.ok) {
-    throw new Error(body.error || `Erro ${res.status}`)
+    throw new ApiError(res.status, body.error || `Erro ${res.status}`, body)
   }
   return body as T
+}
+
+/** A failed call: the message is the server's, body has the rest (e.g. the
+ *  services a placement check refused). */
+export class ApiError extends Error {
+  constructor(
+    public status: number,
+    message: string,
+    public body: any = {},
+  ) {
+    super(message)
+  }
 }
 
 function wsUrl(path: string) {
@@ -87,6 +99,14 @@ export const api = {
     secrets: () => request<{ secrets: { id: string; name: string }[] }>('/swarm/secrets'),
     configs: () => request<{ configs: { id: string; name: string }[] }>('/swarm/configs'),
     stacks: () => request<{ stacks: { name: string; services: string[] }[] }>('/swarm/stacks'),
+    /** The compose to edit: the last deploy from here, or one written from the running services. */
+    stackCompose: (name: string) => request<SwarmStackCurrent>(`/swarm/stacks/${encodeURIComponent(name)}/compose`),
+    /** Deploys (creates or updates); 422 with body.problems when no node meets a placement. */
+    stackDeploy: (name: string, compose: string, force = false) =>
+      request<SwarmStackResult>('/swarm/stacks', { method: 'POST', body: JSON.stringify({ name, compose, force }) }),
+    stackRevisions: (name: string) => request<{ revisions: SwarmStackRevision[] }>(`/swarm/stacks/${encodeURIComponent(name)}/revisions`),
+    stackRollback: (name: string, revisionId: string, force = false) =>
+      request<SwarmStackResult>(`/swarm/stacks/${encodeURIComponent(name)}/rollback`, { method: 'POST', body: JSON.stringify({ revisionId, force }) }),
     cluster: () => request<SwarmCluster>('/swarm/discovery'),
     scan: () => request<SwarmCluster>('/swarm/discovery/scan', { method: 'POST', body: '{}' }),
   },

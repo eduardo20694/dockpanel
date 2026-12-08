@@ -11,7 +11,9 @@ import (
 	"dockerpilot/internal/dockerclient"
 	"dockerpilot/internal/envx"
 	"dockerpilot/internal/kube"
+	"dockerpilot/internal/secrets"
 	"dockerpilot/internal/swarm"
+	"dockerpilot/internal/swarmstack"
 
 	"github.com/docker/docker/client"
 	"github.com/go-chi/chi/v5"
@@ -316,17 +318,98 @@ func (s *Server) swarmStackDeploy(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Name    string `json:"name"`
 		Compose string `json:"compose"`
+		// Force deploys even when no node meets a placement.
+		Force bool `json:"force"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&body); err != nil {
 		http.Error(w, `{"error":"json inválido"}`, http.StatusBadRequest)
 		return
 	}
-	out, err := swarm.DeployStack(r.Context(), e.cli, e.dockerHost, body.Name, []byte(body.Compose))
+	res, err := swarmstack.Deploy(r.Context(), s.stackTarget(e), body.Name, body.Compose, actorOf(r), "deploy", body.Force)
+	writeStackResult(w, res, err)
+}
+
+func (s *Server) stackTarget(e engine) swarmstack.Target {
+	return swarmstack.Target{CLI: e.cli, DockerHost: e.dockerHost, DataDir: s.dataDir()}
+}
+
+// writeStackResult answers a deploy: 422 with the services no node can run,
+// so the editor can show them and offer to deploy anyway.
+func writeStackResult(w http.ResponseWriter, res swarmstack.Result, err error) {
+	var pe *swarmstack.PlacementError
+	switch {
+	case errors.As(err, &pe):
+		writeJSONStatus(w, http.StatusUnprocessableEntity, map[string]any{"error": pe.Error(), "code": "placement", "problems": pe.Problems})
+	case err != nil:
+		writeJSONStatus(w, errStatus(err), map[string]any{"error": err.Error(), "output": res.Output})
+	default:
+		writeJSON(w, res)
+	}
+}
+
+// GET /api/swarm/stacks/{name}/compose: what the editor opens. Compose
+// files carry env values and credentials: operators and admins only.
+func (s *Server) swarmStackCompose(w http.ResponseWriter, r *http.Request) {
+	if belowOperator(r) {
+		writeJSONStatus(w, http.StatusForbidden, map[string]string{"error": "abrir o compose exige o papel de operador"})
+		return
+	}
+	e, err := s.engine(r)
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, map[string]string{"output": out})
+	cur, err := swarmstack.Open(r.Context(), s.stackTarget(e), chi.URLParam(r, "name"))
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, cur)
+}
+
+// GET /api/swarm/stacks/{name}/revisions: every version deployed from here.
+func (s *Server) swarmStackRevisions(w http.ResponseWriter, r *http.Request) {
+	e, err := s.engine(r)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	list, err := swarmstack.Revisions(r.Context(), s.stackTarget(e), chi.URLParam(r, "name"))
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	hide := belowOperator(r)
+	for i := range list {
+		if hide {
+			list[i].Compose = ""
+			continue
+		}
+		list[i].Compose = secrets.Redact(list[i].Compose)
+	}
+	writeJSON(w, map[string]any{"revisions": list})
+}
+
+// POST /api/swarm/stacks/{name}/rollback {"revisionId", "force"}.
+func (s *Server) swarmStackRollback(w http.ResponseWriter, r *http.Request) {
+	if rejectReadonly(w) {
+		return
+	}
+	e, err := s.engine(r)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	var body struct {
+		RevisionID string `json:"revisionId"`
+		Force      bool   `json:"force"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&body); err != nil || body.RevisionID == "" {
+		writeBadRequest(w, errors.New("revisionId obrigatório"))
+		return
+	}
+	res, err := swarmstack.Rollback(r.Context(), s.stackTarget(e), chi.URLParam(r, "name"), body.RevisionID, actorOf(r), body.Force)
+	writeStackResult(w, res, err)
 }
 
 func (s *Server) swarmStackRemove(w http.ResponseWriter, r *http.Request) {

@@ -780,7 +780,7 @@
   .yaml-editor .tok-propertyName { color: #c4bbff; }
   .yaml-editor .tok-string { color: #86efac; }
   .yaml-editor .tok-number, .yaml-editor .tok-bool, .yaml-editor .tok-atom { color: #fcd34d; }
-  .yaml-editor .tok-comment { color: #5e6680; font-style: italic; }
+  .yaml-editor .tok-comment { color: #8a92a8; font-style: italic; }
   .yaml-editor .tok-punctuation, .yaml-editor .tok-operator { color: #7e8599; }
   .yaml-editor .tok-keyword, .yaml-editor .tok-meta { color: #7dd3fc; }
   .yaml-editor .tok-labelName { color: #f0abfc; }
@@ -888,7 +888,7 @@
   }
   .log-line { @apply flex gap-4 pr-4; min-height: 1.7em; }
   .log-line:hover { background: rgba(255, 255, 255, 0.03); }
-  .log-n { @apply w-12 shrink-0 text-right select-none tabular-nums; color: #4d5468; }
+  .log-n { @apply w-12 shrink-0 text-right select-none tabular-nums; color: #7e8599; }
   .log-t { @apply whitespace-pre-wrap break-all min-w-0; }
   .log-sys .log-t { color: #9aa2b8; }
   .log-step { margin-top: 0.6em; }

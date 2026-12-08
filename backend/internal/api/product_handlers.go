@@ -521,6 +521,10 @@ func (s *Server) rollbackStack(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	if rev.Kind != "" {
+		http.Error(w, `{"error":"essa versão é de uma stack do Swarm: volte por /api/swarm/stacks/{nome}/rollback"}`, http.StatusBadRequest)
+		return
+	}
 	dockerHost, err := s.selectedDockerHost(r)
 	if err != nil {
 		writeErr(w, err)

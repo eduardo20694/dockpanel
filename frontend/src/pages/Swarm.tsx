@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { api } from '../api/client'
 import type { ClusterNode, SwarmCluster } from '../api/swarmTypes'
 import { useHost } from '../context/HostContext'
@@ -7,6 +7,7 @@ import { PageShell, PageInner, PageHeader, Card, Section, Btn, MetricCard } from
 import { IconCpu, IconMemory, IconServer, IconSync } from '../components/icons'
 import { formatBytes } from '../lib/format'
 import { ago } from '../lib/pipelines'
+import { useCanOperate } from '../lib/roles'
 
 const AGENT: Record<string, { label: string; cls: string; hint: string }> = {
   self: { label: 'este manager', cls: 'pill-live', hint: 'O Dockpilot roda aqui e lê este node pelo próprio socket.' },
@@ -24,7 +25,9 @@ export default function Swarm() {
   const [stacks, setStacks] = useState<{ name: string; services: string[] }[]>([])
   const [error, setError] = useState('')
   const [scanning, setScanning] = useState(false)
+  const [notice, setNotice] = useState('')
   const known = useRef('')
+  const canOperate = useCanOperate()
 
   const isManager = hostKind === 'swarm' && hostRole === 'manager'
 
@@ -58,7 +61,7 @@ export default function Swarm() {
     }
   }, [take])
 
-  useEffect(() => {
+  const loadServices = useCallback(() => {
     if (!isManager) {
       setServices([])
       setStacks([])
@@ -72,7 +75,21 @@ export default function Swarm() {
         setError('')
       })
       .catch((e: Error) => setError(e.message))
-  }, [isManager, hostId])
+  }, [isManager])
+
+  useEffect(loadServices, [loadServices, hostId])
+
+  async function rollbackService(name: string) {
+    if (!window.confirm(`Voltar o serviço ${name} para a configuração anterior (docker service rollback)?`)) return
+    setNotice('')
+    try {
+      await api.swarm.rollback(name)
+      setNotice(`${name} voltou para a configuração anterior.`)
+      loadServices()
+    } catch (e: any) {
+      setError(e.message)
+    }
+  }
 
   async function scan() {
     setScanning(true)
@@ -119,6 +136,7 @@ export default function Swarm() {
           action={cluster?.enabled ? <Btn label={scanning ? 'Procurando…' : 'Procurar nodes agora'} icon={<IconSync size={15} />} onClick={scan} disabled={scanning} /> : undefined}
         />
         {error && <div role="alert" className="alert-danger mb-6">{error}</div>}
+        {notice && <div role="status" className="alert-success mb-6">{notice}</div>}
         {cluster?.error && <div className="alert-warning mb-6"><span>Descoberta: {cluster.error}</span></div>}
 
         {cluster && !cluster.manager && (
@@ -175,7 +193,13 @@ export default function Swarm() {
                           <td className="font-mono text-sm">{s.image}</td>
                           <td className="tabular-nums">{s.mode === 'global' ? `${s.running} · global` : `${s.running}/${s.replicas}`}</td>
                           <td>{s.stack || '—'}</td>
-                          <td className="text-right"><button type="button" className="text-sm font-semibold" onClick={() => api.swarm.rollback(s.name)}>Rollback</button></td>
+                          <td className="text-right">
+                            {canOperate && (
+                              <button type="button" className="text-sm font-semibold" aria-label={`Rollback de ${s.name}`} onClick={() => rollbackService(s.name)}>
+                                Rollback
+                              </button>
+                            )}
+                          </td>
                         </tr>
                       ))}
                       {services.length === 0 && <tr><td colSpan={5} className="text-text-muted">Nenhum serviço.</td></tr>}
@@ -184,11 +208,25 @@ export default function Swarm() {
                 </div>
               </Card>
             </Section>
-            <Section title="Stacks">
-              <Card className="p-5">
-                {stacks.length === 0 ? <p className="text-sm text-text-muted">Nenhuma stack com o rótulo do Swarm.</p> : stacks.map((s) => (
-                  <div key={s.name} className="py-2 border-b border-border last:border-0"><span className="font-semibold">{s.name}</span> <span className="text-text-secondary text-sm">{s.services.join(', ')}</span></div>
-                ))}
+            <Section title="Stacks" action={canOperate ? <Link to="/swarm/nova-stack" className="btn-primary btn-sm">Nova stack</Link> : undefined}>
+              <Card className="overflow-hidden">
+                {stacks.length === 0 ? (
+                  <p className="text-sm text-text-muted p-5">Nenhuma stack com o rótulo do Swarm.</p>
+                ) : (
+                  <ul>
+                    {stacks.map((s) => (
+                      <li key={s.name} className="px-5 py-3 border-b border-border last:border-0 flex flex-wrap items-center justify-between gap-3">
+                        <span className="min-w-0">
+                          <span className="font-semibold">{s.name}</span>{' '}
+                          <span className="text-text-secondary text-sm">{s.services.join(', ')}</span>
+                        </span>
+                        <Link to={`/swarm/stacks/${encodeURIComponent(s.name)}`} className="btn-outline btn-sm" aria-label={`${canOperate ? 'Editar' : 'Versões de'} ${s.name}`}>
+                          {canOperate ? 'Editar' : 'Versões'}
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </Card>
             </Section>
           </>

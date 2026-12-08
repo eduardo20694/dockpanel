@@ -5,7 +5,19 @@ import path from 'node:path'
 
 const shots = '/opt/cursor/artifacts/screenshots'
 
+const lojaCompose = `version: "3.8"
+services:
+  web:
+    image: nginx:1.27
+    deploy:
+      replicas: 2
+      placement:
+        constraints:
+          - node.hostname == manager
+`
+
 async function mockApi(page: Page, opts?: { anonymous?: boolean }) {
+  const stackRevs: { id: string; project: string; at: string; actor: string; action: string; compose: string; kind: string }[] = []
   let gitEnabled = true
   let ciApproved = false
   let previewRemoved = false
@@ -60,6 +72,27 @@ async function mockApi(page: Page, opts?: { anonymous?: boolean }) {
     }
     if (p.endsWith('/swarm/nodes')) return json({ nodes: [{ id: 'n1', hostname: 'manager', role: 'manager', state: 'ready', leader: true }] })
     if (p.endsWith('/swarm/services')) return json({ services: [{ id: 's1', name: 'web', image: 'nginx:1.27', replicas: 2, running: 2, stack: 'loja' }] })
+    if (p.endsWith('/swarm/stacks') && method === 'POST') {
+      const b = route.request().postDataJSON()
+      if (!b.force && /manager-x/.test(b.compose)) {
+        return json({ error: 'as tarefas ficariam pendentes', code: 'placement', problems: [{ service: 'web', constraints: ['node.hostname == manager-x'], reason: 'nenhum node atende node.hostname == manager-x (nodes: manager, worker, worker-sem-agente)' }] }, 422)
+      }
+      const rev = { id: `r${stackRevs.length + 1}`, project: b.name, at: new Date().toISOString(), actor: 'ana@org.dev', action: 'deploy', compose: b.compose, kind: 'swarm' }
+      stackRevs.unshift(rev)
+      return json({ output: 'Updating service loja_web', revision: rev })
+    }
+    if (p.endsWith('/swarm/stacks/loja/compose')) {
+      if (stackRevs.length) return json({ stack: 'loja', compose: stackRevs[0].compose, source: 'dockpilot', revision: stackRevs[0], services: ['web'] })
+      return json({ stack: 'loja', compose: lojaCompose, source: 'generated', services: ['web'], notes: ['Compose escrito a partir dos serviços rodando: confira antes de subir.'] })
+    }
+    if (p.endsWith('/swarm/stacks/loja/revisions')) return json({ revisions: stackRevs })
+    if (p.endsWith('/swarm/stacks/loja/rollback')) {
+      const b = route.request().postDataJSON()
+      const old = stackRevs.find((r) => r.id === b.revisionId)!
+      const rev = { ...old, id: `r${stackRevs.length + 1}`, at: new Date().toISOString(), action: 'rollback' }
+      stackRevs.unshift(rev)
+      return json({ output: 'Updating service loja_web', revision: rev })
+    }
     if (p.endsWith('/swarm/stacks')) return json({ stacks: [{ name: 'loja', services: ['loja_web'] }] })
     if (p.endsWith('/k8s/namespaces')) return json({ namespaces: [{ name: 'default', status: 'Active' }, { name: 'app', status: 'Active' }] })
     if (p.endsWith('/k8s/workloads')) return json({ workloads: [{ kind: 'Deployment', namespace: 'app', name: 'api', replicas: 2, ready: 2, image: 'ghcr.io/acme/api:1.4.0' }] })
@@ -389,6 +422,9 @@ async function useTheme(page: Page, theme: 'light' | 'dark') {
   }, theme)
 }
 
+// The host a screen needs: the Swarm screens read the manager.
+const hostOf: Record<string, string> = { '/swarm': 'swarm', '/swarm/stacks/loja': 'swarm', '/kubernetes': 'kind' }
+
 const tour: [string, string, string][] = [
   ['/', 'Produção', 'dashboard'],
   ['/apps', 'Apps', 'apps'],
@@ -400,6 +436,7 @@ const tour: [string, string, string][] = [
   ['/problems', 'Erros & diagnóstico', 'problems'],
   ['/stacks', 'Stacks', 'stacks'],
   ['/swarm', 'Swarm', 'swarm'],
+  ['/swarm/stacks/loja', 'loja', 'swarm-stack'],
   ['/kubernetes', 'Kubernetes', 'kubernetes'],
   ['/security', 'Segurança', 'security'],
   ['/alerts', 'Alertas', 'alerts'],
@@ -497,7 +534,7 @@ test('telas principais nos dois temas', async ({ page }) => {
   await mockApi(page)
   await useTheme(page, 'dark')
   for (const [href, heading, file] of tour) {
-    const hostFor: Record<string, string> = { '/swarm': 'swarm', '/kubernetes': 'kind' }
+    const hostFor = hostOf
     if (hostFor[href]) await page.evaluate((id) => localStorage.setItem('dockerpilot-host', id), hostFor[href])
     await page.goto(href)
     await expect(page.getByRole('heading', { name: heading }).first()).toBeVisible()
@@ -621,7 +658,7 @@ test('telas principais nos dois temas', async ({ page }) => {
   await useTheme(page, 'light')
   await page.evaluate(() => localStorage.setItem('dockerpilot-host', 'prod'))
   for (const [href, heading, file] of tour) {
-    const hostFor: Record<string, string> = { '/swarm': 'swarm', '/kubernetes': 'kind' }
+    const hostFor = hostOf
     if (hostFor[href]) await page.evaluate((id) => localStorage.setItem('dockerpilot-host', id), hostFor[href])
     await page.goto(href)
     await expect(page.getByRole('heading', { name: heading }).first()).toBeVisible()
@@ -654,7 +691,7 @@ for (const theme of ['dark', 'light'] as const) {
     const found: { screen: string; id: string; impact: string; help: string; targets: string[] }[] = []
     await page.goto('/')
     for (const [href, heading, file] of tour) {
-      const hostFor: Record<string, string> = { '/swarm': 'swarm', '/kubernetes': 'kind' }
+      const hostFor = hostOf
       await page.evaluate((id) => localStorage.setItem('dockerpilot-host', id), hostFor[href] || 'prod')
       await page.goto(href)
       await expect(page.getByRole('heading', { name: heading }).first()).toBeVisible()
@@ -756,3 +793,48 @@ test('acessibilidade: menu do celular pelo teclado', async ({ page }) => {
   await menu.getByRole('link', { name: 'Containers', exact: true }).click()
   await expect(page.getByRole('heading', { level: 1, name: 'Containers' })).toBeFocused()
 })
+
+test('swarm: editar uma stack vinda de fora, node errado, versões', async ({ page }) => {
+  test.setTimeout(120_000)
+  await mockApi(page)
+  await useTheme(page, 'dark')
+  await page.goto('/')
+  await page.evaluate(() => localStorage.setItem('dockerpilot-host', 'swarm'))
+  await page.goto('/swarm')
+  await page.getByRole('link', { name: 'Editar loja' }).click()
+  await expect(page.getByRole('heading', { level: 1, name: 'loja' })).toBeVisible()
+  await expect(page.getByText('vinda de fora do Dockpilot')).toBeVisible()
+  await expect(page.getByText('Compose escrito a partir dos serviços rodando: confira')).toBeVisible()
+  await expect(page.getByText('node.hostname == worker-sem-agente')).toBeVisible()
+
+  // A node typed wrong: the deploy says which service and offers to go anyway.
+  const editor = page.getByRole('textbox', { name: 'Compose da stack loja' })
+  await editor.click()
+  await page.keyboard.press('ControlOrMeta+A')
+  await page.keyboard.insertText(lojaCompose.replace('== manager', '== manager-x'))
+  await expect(page.getByText('Mudanças ainda não subidas.')).toBeVisible()
+  await page.getByRole('button', { name: 'Atualizar stack' }).click()
+  const alert = page.getByRole('alert').filter({ hasText: 'Nenhum node disponível atende o placement' })
+  await expect(alert).toContainText('web')
+  await expect(alert).toContainText('manager-x')
+  await shot(page, 'swarm-stack-placement')
+  const axe = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze()
+  expect(axe.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`)).toEqual([])
+  await alert.getByRole('button', { name: 'Subir mesmo assim' }).click()
+  await expect(page.getByRole('status').filter({ hasText: 'Stack atualizada' })).toBeVisible()
+  await expect(page.getByText('Mudanças ainda não subidas.')).toBeHidden()
+
+  // A second version, then back to the first.
+  await editor.click()
+  await page.keyboard.press('ControlOrMeta+A')
+  await page.keyboard.insertText(lojaCompose.replace('replicas: 2', 'replicas: 3'))
+  await page.getByRole('button', { name: 'Atualizar stack' }).click()
+  await expect(page.getByRole('status').filter({ hasText: 'Stack atualizada' })).toBeVisible()
+  await expect(page.getByText('no ar')).toHaveCount(1)
+  page.once('dialog', (d) => d.accept())
+  await page.getByRole('button', { name: 'Voltar para esta' }).first().click()
+  await expect(page.getByRole('status').filter({ hasText: 'Versão restaurada' })).toBeVisible()
+  await expect(page.getByText('volta de versão')).toBeVisible()
+  await shot(page, 'swarm-stack')
+})
+

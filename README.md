@@ -456,6 +456,21 @@ A imagem padrão é `ghcr.io/eduardo20694/dockpanel:latest`, que o CI publica pa
 
 Sem o agente, o manager ainda mostra todos os nodes e as tarefas; só não abre o Docker de dentro de cada um. `DOCKERPILOT_SWARM_DISCOVERY=0` desliga a descoberta; `DOCKERPILOT_SWARM_AGENT` e `DOCKERPILOT_SWARM_AGENT_NETWORK` dão o nome do serviço e da rede do agente quando a stack tem outro nome.
 
+### Editar stacks do Swarm (inclusive as do Portainer)
+
+Na tela **Swarm**, cada stack tem **Editar**, e **Nova stack** cria uma. O editor abre o compose da stack que está rodando:
+
+- se ela foi subida pelo Dockpilot, abre o último compose subido daqui; se alguém mudou os serviços por fora depois (Portainer, CLI), o editor avisa e oferece o compose do que está rodando;
+- se ela veio do Portainer ou do `docker stack deploy`, o Dockpilot escreve o compose a partir dos serviços: imagem, comando, env, portas, redes, volumes, secrets e configs (como `external`), healthcheck, labels e todo o `deploy` (réplicas ou `global`, `placement`, recursos, `restart_policy`, `update_config`). Subir esse compose sem mudar nada mantém os serviços como estão.
+
+O node continua no compose, como no Portainer (`deploy.placement.constraints`). Antes de subir, o Dockpilot confere cada constraint (`node.hostname`, `node.role`, `node.id`, `node.labels.*`, `engine.labels.*`, `node.platform.*`) contra os nodes do cluster. O Docker aceitaria um hostname digitado errado, ou um node que está down ou em drain, e deixaria as tarefas pendentes sem erro; aqui o deploy para e diz qual serviço e por quê (os nodes que existem, ou o node que atende mas está fora), com **Subir mesmo assim** se for de propósito (um node que ainda vai entrar). Ao lado do editor ficam os valores aceitos neste cluster: o hostname e os labels de cada node.
+
+Cada deploy feito pelo painel ou pelo MCP vira uma versão, com quem subiu e quando; **Voltar para esta** sobe de novo uma versão, com a mesma checagem (volumes não são apagados). Abrir o compose exige o papel de operador, porque ele traz valores de ambiente; quem é viewer vê as versões sem o compose. Na API: `GET /api/swarm/stacks/{nome}/compose`, `POST /api/swarm/stacks` (`{name, compose, force}`; 422 com `problems` quando nenhum node atende), `GET /api/swarm/stacks/{nome}/revisions` e `POST /api/swarm/stacks/{nome}/rollback`.
+
+No MCP: `swarm_stack_compose` abre, `swarm_stack_deploy` sobe (com `force`), `swarm_stack_revisions` e `swarm_stack_rollback` voltam versões; todas respeitam o `host_id` (inclusive `ssh://`) e uma chave limitada a uma stack só mexe nela.
+
+O deploy usa o `docker` CLI, como o Portainer (a imagem do Dockpilot já traz). Sem o CLI, o Dockpilot só cria imagem, portas e réplicas, e por isso recusa um compose que peça mais (placement, env, redes, volumes…) em vez de subir algo diferente do escrito.
+
 ## Acessibilidade
 
 O painel é feito para ser usado só com teclado e com leitor de tela, nos temas Dia e Noite:

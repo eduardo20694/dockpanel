@@ -1,5 +1,5 @@
 import { lazy, Suspense } from 'react'
-import { Routes, Route, Navigate, Outlet } from 'react-router-dom'
+import { Routes, Route, Navigate, Outlet, useParams } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { AuthProvider, useAuth } from './context/AuthContext'
 import { HostProvider } from './context/HostContext'
@@ -41,6 +41,7 @@ const Access = lazy(() => import('./pages/Access'))
 const Templates = lazy(() => import('./pages/Templates'))
 const Report = lazy(() => import('./pages/Report'))
 const Swarm = lazy(() => import('./pages/Swarm'))
+const SwarmStack = lazy(() => import('./pages/SwarmStack'))
 const Kubernetes = lazy(() => import('./pages/Kubernetes'))
 const Identity = lazy(() => import('./pages/Identity'))
 const Agents = lazy(() => import('./pages/Agents'))
@@ -62,6 +63,12 @@ const RunPage = lazy(() => import('./pages/Deploys').then((m) => ({ default: m.R
 const queryClient = new QueryClient({
   defaultOptions: { queries: { staleTime: 15_000, retry: 1 } },
 })
+
+// One editor per stack: opening another stack starts from a clean state.
+function SwarmStackByName() {
+  const { name } = useParams()
+  return <SwarmStack key={name} />
+}
 
 function skipToContent(e: React.MouseEvent<HTMLAnchorElement>) {
   e.preventDefault()
@@ -153,6 +160,8 @@ function AppRoutes() {
         <Route path="/arquivos" element={<Files />} />
         <Route path="/stacks" element={<Stacks />} />
         <Route path="/swarm" element={<Swarm />} />
+        <Route path="/swarm/nova-stack" element={<SwarmStack key="nova" />} />
+        <Route path="/swarm/stacks/:name" element={<SwarmStackByName />} />
         <Route path="/kubernetes" element={<Kubernetes />} />
         <Route path="/security" element={<Security />} />
         <Route path="/alerts" element={<Alerts />} />

@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -372,23 +373,59 @@ func DeployStack(ctx context.Context, cli *client.Client, dockerHost, name strin
 		if err := os.WriteFile(path, compose, 0o644); err != nil {
 			return "", err
 		}
-		cmd := exec.CommandContext(ctx, "docker", "stack", "deploy", "-c", path, "--", name)
-		if dockerHost != "" {
-			cmd.Env = append(os.Environ(), "DOCKER_HOST="+dockerHost)
+		var out string
+		for attempt := 0; ; attempt++ {
+			cmd := exec.CommandContext(ctx, "docker", "stack", "deploy", "-c", path, "--", name)
+			if dockerHost != "" {
+				cmd.Env = append(os.Environ(), "DOCKER_HOST="+dockerHost)
+			}
+			raw, err := cmd.CombinedOutput()
+			out = cliOutput(raw)
+			if err == nil {
+				return out, nil
+			}
+			// A stack removed a moment ago still has its network on the way
+			// out: the CLI skips creating it and the service fails. Deploying
+			// again once it is gone works, as it would by hand.
+			if attempt < 5 && networkGoing(out, name) && ctx.Err() == nil {
+				select {
+				case <-ctx.Done():
+				case <-time.After(2 * time.Second):
+				}
+				continue
+			}
+			return out, fmt.Errorf("docker stack deploy: %s", out)
 		}
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			return string(out), fmt.Errorf("docker stack deploy: %s", strings.TrimSpace(string(out)))
-		}
-		return strings.TrimSpace(string(out)), nil
 	}
 	return deployStackAPI(ctx, cli, name, compose)
+}
+
+// cliOutput drops the notices the docker CLI prints on every deploy.
+func cliOutput(raw []byte) string {
+	var keep []string
+	for _, line := range strings.Split(string(raw), "\n") {
+		if strings.Contains(line, "--detach=false") {
+			continue
+		}
+		keep = append(keep, line)
+	}
+	return strings.TrimSpace(strings.Join(keep, "\n"))
+}
+
+func networkGoing(out, stack string) bool {
+	return strings.Contains(out, "network "+stack+"_") && strings.Contains(out, "not found")
 }
 
 func deployStackAPI(ctx context.Context, cli *client.Client, name string, compose []byte) (string, error) {
 	var file composeFile
 	if err := yaml.Unmarshal(compose, &file); err != nil {
 		return "", err
+	}
+	// Without the CLI only image, ports and replicas are created: refuse a
+	// compose that asks for more (a node in deploy.placement, env, networks…)
+	// instead of deploying something else than what was written.
+	if extra := apiUnsupported(compose); len(extra) > 0 {
+		return "", fmt.Errorf("sem o docker CLI neste servidor, o Dockpilot só cria image, ports e deploy.replicas; este compose usa %s. Instale o docker CLI (a imagem oficial do Dockpilot já traz)", strings.Join(extra, ", "))
 	}
 	if len(file.Services) == 0 {
 		return "", fmt.Errorf("compose sem services")
@@ -418,6 +455,40 @@ func deployStackAPI(ctx context.Context, cli *client.Client, name string, compos
 		created = append(created, res.ID)
 	}
 	return "criados " + strings.Join(created, ","), nil
+}
+
+// apiUnsupported names what deployStackAPI would leave out of a compose.
+func apiUnsupported(compose []byte) []string {
+	var raw map[string]any
+	if yaml.Unmarshal(compose, &raw) != nil {
+		return nil
+	}
+	var out []string
+	for key := range raw {
+		if key != "version" && key != "services" {
+			out = append(out, key)
+		}
+	}
+	services, _ := raw["services"].(map[string]any)
+	for svcName, v := range services {
+		svc, _ := v.(map[string]any)
+		for key, val := range svc {
+			switch key {
+			case "image", "ports":
+			case "deploy":
+				d, _ := val.(map[string]any)
+				for dk := range d {
+					if dk != "replicas" {
+						out = append(out, svcName+".deploy."+dk)
+					}
+				}
+			default:
+				out = append(out, svcName+"."+key)
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 func portsOf(raw []string) *swarm.EndpointSpec {

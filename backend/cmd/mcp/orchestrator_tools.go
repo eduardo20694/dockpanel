@@ -3,14 +3,17 @@ package main
 import (
 	"context"
 	"encoding/json"
-
+	"errors"
 	"fmt"
 
 	"dockerpilot/internal/agent"
 	"dockerpilot/internal/discover"
 	"dockerpilot/internal/dockerclient"
+	"dockerpilot/internal/envx"
 	"dockerpilot/internal/kube"
+	"dockerpilot/internal/rbac"
 	"dockerpilot/internal/swarm"
+	"dockerpilot/internal/swarmstack"
 
 	"github.com/docker/docker/client"
 	"github.com/mark3labs/mcp-go/mcp"
@@ -22,11 +25,13 @@ func registerOrchestratorTools(s *server.MCPServer, pool *dockerclient.Pool, clu
 		raw, _ := json.MarshalIndent(v, "", "  ")
 		return mcp.NewToolResultText(string(raw))
 	}
-	cliOf := func(ctx context.Context, req mcp.CallToolRequest) (*client.Client, error) {
+	// engineOf resolves host_id to the manager's client and, for the docker
+	// CLI, its DOCKER_HOST (an ssh:// host is not the local daemon).
+	engineOf := func(ctx context.Context, req mcp.CallToolRequest) (*client.Client, string, error) {
 		id := req.GetString("host_id", "")
 		dc, err := hostClient(pool, id)
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
 		dockerHost := ""
 		kind := "auto"
@@ -44,9 +49,27 @@ func registerOrchestratorTools(s *server.MCPServer, pool *dockerclient.Pool, clu
 			if msg == "" {
 				msg = "a gestão do Swarm só está disponível num manager"
 			}
-			return nil, fmt.Errorf("%s", msg)
+			return nil, "", fmt.Errorf("%s", msg)
 		}
-		return dc.CLI, nil
+		return dc.CLI, dockerHost, nil
+	}
+	cliOf := func(ctx context.Context, req mcp.CallToolRequest) (*client.Client, error) {
+		cli, _, err := engineOf(ctx, req)
+		return cli, err
+	}
+	stackTarget := func(ctx context.Context, req mcp.CallToolRequest) (swarmstack.Target, error) {
+		cli, dockerHost, err := engineOf(ctx, req)
+		return swarmstack.Target{CLI: cli, DockerHost: dockerHost, DataDir: envx.DataDir()}, err
+	}
+	stackResult := func(res swarmstack.Result, err error) *mcp.CallToolResult {
+		var pe *swarmstack.PlacementError
+		if errors.As(err, &pe) {
+			return mcp.NewToolResultError(pe.Error() + ". Confira deploy.placement (swarm_cluster lista os nodes) ou repita com force=true se for de propósito.")
+		}
+		if err != nil {
+			return mcp.NewToolResultError(err.Error())
+		}
+		return text(map[string]any{"output": res.Output, "revision_id": res.Revision.ID, "at": res.Revision.At})
 	}
 	clusterOf := func(req mcp.CallToolRequest) (*kube.Cluster, error) {
 		if clusters == nil {
@@ -199,20 +222,62 @@ func registerOrchestratorTools(s *server.MCPServer, pool *dockerclient.Pool, clu
 		}
 		return text(list), nil
 	})
-	add("swarm_stack_deploy", "Sobe uma stack a partir do compose.", func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	add("swarm_stack_deploy", "Cria ou atualiza uma stack do Swarm a partir do compose (como docker stack deploy). Antes confere se algum node atende cada deploy.placement: se nenhum atende (ex.: hostname errado), recusa em vez de deixar as tarefas pendentes; force=true sobe mesmo assim. Cada deploy vira uma versão (swarm_stack_revisions / swarm_stack_rollback). Para editar uma stack que já existe, leia antes com swarm_stack_compose.", func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		if err := ensureWritable(); err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
-		cli, err := cliOf(ctx, req)
+		t, err := stackTarget(ctx, req)
 		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
-		out, err := swarm.DeployStack(ctx, cli, "", req.GetString("name", ""), []byte(req.GetString("compose", "")))
+		return stackResult(swarmstack.Deploy(ctx, t, req.GetString("name", ""), req.GetString("compose", ""), actorOf(ctx), "deploy", req.GetString("force", "") == "true")), nil
+	}, mcp.WithString("name", mcp.Required()), mcp.WithString("compose", mcp.Required()), mcp.WithString("force", mcp.Description("true para subir mesmo com placement que nenhum node atende")))
+	add("swarm_stack_compose", "Abre o compose de uma stack que está rodando, para editar e subir de novo com swarm_stack_deploy: o último deploy feito pelo Dockpilot ou, para stacks vindas do Portainer ou do CLI, um compose escrito a partir dos serviços (imagem, réplicas, placement, env, portas, redes, volumes, healthcheck). Avisa quando a stack mudou por fora desde o último deploy daqui. Exige papel operator (o compose traz valores de env).", func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		if role := principalRole(ctx); role != "" && rbac.Rank(role) < rbac.Rank(rbac.RoleOperator) {
+			return mcp.NewToolResultError("abrir o compose exige o papel de operador"), nil
+		}
+		t, err := stackTarget(ctx, req)
 		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
-		return mcp.NewToolResultText(out), nil
-	}, mcp.WithString("name", mcp.Required()), mcp.WithString("compose", mcp.Required()))
+		cur, err := swarmstack.Open(ctx, t, req.GetString("name", ""))
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
+		return text(cur), nil
+	}, mcp.WithString("name", mcp.Required(), mcp.Description("nome da stack (swarm_stacks)")))
+	add("swarm_stack_revisions", "Lista as versões de uma stack do Swarm subidas pelo Dockpilot (painel ou MCP), da mais nova para a mais antiga, com quem subiu e quando. O id serve para swarm_stack_rollback.", func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		t, err := stackTarget(ctx, req)
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
+		list, err := swarmstack.Revisions(ctx, t, req.GetString("name", ""))
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
+		type brief struct {
+			ID     string `json:"id"`
+			At     string `json:"at"`
+			Actor  string `json:"actor,omitempty"`
+			Action string `json:"action,omitempty"`
+			Tag    string `json:"image_tag,omitempty"`
+		}
+		out := []brief{}
+		for _, r := range list {
+			out = append(out, brief{ID: r.ID, At: r.At.Format("2006-01-02 15:04:05Z07:00"), Actor: r.Actor, Action: r.Action, Tag: r.Tag})
+		}
+		return text(map[string]any{"revisions": out}), nil
+	}, mcp.WithString("name", mcp.Required()))
+	add("swarm_stack_rollback", "Sobe de novo uma versão salva de uma stack do Swarm (id de swarm_stack_revisions), com a mesma checagem de placement. Não apaga volumes. Bloqueado em modo somente leitura.", func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		if err := ensureWritable(); err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
+		t, err := stackTarget(ctx, req)
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
+		return stackResult(swarmstack.Rollback(ctx, t, req.GetString("name", ""), req.GetString("revision_id", ""), actorOf(ctx), req.GetString("force", "") == "true")), nil
+	}, mcp.WithString("name", mcp.Required()), mcp.WithString("revision_id", mcp.Required()), mcp.WithString("force"))
 	add("k8s_namespaces", "Lista namespaces do cluster Kubernetes selecionado.", func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		c, err := clusterOf(req)
 		if err != nil {

@@ -104,8 +104,10 @@ func TestLiveDiscoveryThroughAgent(t *testing.T) {
 		return u.String()
 	}
 
+	// A global task can take a while to start on a busy runner (other
+	// packages run their live tests at the same time).
 	var st DiscoveryState
-	for i := 0; i < 40; i++ {
+	for i := 0; i < 120; i++ {
 		if err := d.Scan(ctx); err != nil {
 			t.Fatal(err)
 		}

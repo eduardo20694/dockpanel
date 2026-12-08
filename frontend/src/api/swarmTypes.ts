@@ -34,3 +34,39 @@ export interface SwarmCluster {
   lastScan?: string
   error?: string
 }
+
+export interface SwarmStackRevision {
+  id: string
+  project: string
+  at: string
+  actor?: string
+  action?: string
+  tag?: string
+  /** Empty for viewers; tokens masked for operators. */
+  compose: string
+}
+
+export interface SwarmStackCurrent {
+  stack: string
+  compose: string
+  /** dockpilot: the last deploy made here · generated: written from the running services */
+  source: 'dockpilot' | 'generated'
+  revision?: SwarmStackRevision
+  /** The services running changed since the last deploy from here. */
+  drift?: boolean
+  /** What runs now, written as compose (with drift). */
+  generated?: string
+  notes?: string[]
+  services: string[]
+}
+
+export interface SwarmStackResult {
+  output: string
+  revision: SwarmStackRevision
+}
+
+export interface PlacementProblem {
+  service: string
+  constraints: string[]
+  reason: string
+}

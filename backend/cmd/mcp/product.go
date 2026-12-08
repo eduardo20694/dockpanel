@@ -68,8 +68,8 @@ Ordem sugerida:
 2. what_broke — depois de um deploy, antes de reiniciar no escuro.
 3. diagnose_container / scan_problems / security_audit / scan_image (Trivy) / compose_drift.
 4. search_logs — Log Center, não só o tail ao vivo.
-5. Escritas (container_action, create_stack, update_stack, rollback_stack, docker_proxy POST) respeitam DOCKERPILOT_READONLY e devem ser confirmadas pelo operador.
-6. Ambientes suportados: Docker standalone, Docker Swarm e Kubernetes (k8s_* e kubernetes_proxy, que só funciona com DOCKERPILOT_K8S_API; sem isso, diga em vez de improvisar kubectl). Num Swarm, swarm_cluster mostra todos os nodes; cada node com o agente do Dockpilot vira um ambiente (host_id node-<hostname>) para containers, logs e métricas daquele node.
+5. Escritas (container_action, create_stack, update_stack, rollback_stack, swarm_stack_deploy, swarm_stack_rollback, docker_proxy POST) respeitam DOCKERPILOT_READONLY e devem ser confirmadas pelo operador.
+6. Ambientes suportados: Docker standalone, Docker Swarm e Kubernetes (k8s_* e kubernetes_proxy, que só funciona com DOCKERPILOT_K8S_API; sem isso, diga em vez de improvisar kubectl). Num Swarm, swarm_cluster mostra todos os nodes; cada node com o agente do Dockpilot vira um ambiente (host_id node-<hostname>) para containers, logs e métricas daquele node. Para editar uma stack do Swarm (inclusive vinda do Portainer ou do CLI): swarm_stack_compose, mude o YAML, swarm_stack_deploy; se um node do placement estiver errado, a chamada diz qual em vez de deixar as tarefas pendentes. swarm_stack_revisions / swarm_stack_rollback voltam versões.
 7. list_audit mostra quem mudou o quê. create_user / create_team exigem papel de admin na API; aqui o processo MCP usa o diretório local.`))
 	for i, it := range items {
 		fmt.Fprintf(&b, "\n%d. %s", 8+i, it)
@@ -371,6 +371,9 @@ func registerStackWrite(s *server.MCPServer) {
 		rev, err := deploy.LoadRevision(envx.DataDir(), id)
 		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
+		}
+		if rev.Kind != "" {
+			return mcp.NewToolResultError("essa versão é de uma stack do Swarm: use swarm_stack_rollback"), nil
 		}
 		path := req.GetString("project_path", rev.Path)
 		if path == "" {

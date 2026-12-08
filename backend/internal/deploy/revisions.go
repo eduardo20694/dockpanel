@@ -21,7 +21,14 @@ type Revision struct {
 	Path    string    `json:"path,omitempty"`
 	Compose string    `json:"compose"`
 	Action  string    `json:"action,omitempty"`
+	// Kind is "" for a compose project and "swarm" for a Swarm stack, whose
+	// Host is the cluster ID: the same name can exist on both sides.
+	Kind string `json:"kind,omitempty"`
+	Host string `json:"host,omitempty"`
 }
+
+// KindSwarm marks the revisions of Swarm stacks.
+const KindSwarm = "swarm"
 
 func revisionsDir(dataDir string) string {
 	if dataDir == "" {
@@ -45,14 +52,15 @@ func SaveRevision(dataDir string, rev Revision) (Revision, error) {
 		_, rev.Tag = FirstImageTag(rev.Compose)
 	}
 	dir := revisionsDir(dataDir)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	// Compose files often carry credentials: only the panel's user reads them.
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return Revision{}, err
 	}
 	raw, err := json.MarshalIndent(rev, "", "  ")
 	if err != nil {
 		return Revision{}, err
 	}
-	if err := os.WriteFile(filepath.Join(dir, rev.ID+".json"), raw, 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, rev.ID+".json"), raw, 0o600); err != nil {
 		return Revision{}, err
 	}
 	return rev, nil
@@ -60,6 +68,12 @@ func SaveRevision(dataDir string, rev Revision) (Revision, error) {
 
 // ListRevisions returns snapshots for a project (or all when project is empty), newest first.
 func ListRevisions(dataDir, project string) ([]Revision, error) {
+	return ListRevisionsOf(dataDir, "", "", project)
+}
+
+// ListRevisionsOf lists the revisions of one kind ("" for compose projects,
+// KindSwarm for stacks), newest first; host and project filter when set.
+func ListRevisionsOf(dataDir, kind, host, project string) ([]Revision, error) {
 	dir := revisionsDir(dataDir)
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -77,7 +91,7 @@ func ListRevisions(dataDir, project string) ([]Revision, error) {
 		if err != nil {
 			continue
 		}
-		if project != "" && rev.Project != project {
+		if rev.Kind != kind || (project != "" && rev.Project != project) || (host != "" && rev.Host != host) {
 			continue
 		}
 		out = append(out, rev)

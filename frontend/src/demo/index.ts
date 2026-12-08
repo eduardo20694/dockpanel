@@ -538,6 +538,18 @@ const route: Handler = (p, method, url, body) => {
       { id: 's4', name: 'monitor_node-exporter', image: 'prom/node-exporter:v1.8.2', stack: 'monitor', mode: 'global', replicas: 3, running: 2 },
     ] }
   }
+  if (p === '/swarm/stacks' && method === 'POST') return demoStackDeploy(body.name, body.compose || '', !!body.force, 'deploy')
+  {
+    const m = p.match(/^\/swarm\/stacks\/([^/]+)\/(compose|revisions|rollback)$/)
+    if (m) {
+      const stack = decodeURIComponent(m[1])
+      if (m[2] === 'compose') return demoStackCompose(stack)
+      if (m[2] === 'revisions') return { revisions: demoStackRevs.filter((r) => r.project === stack) }
+      const rev = demoStackRevs.find((r) => r.id === body.revisionId && r.project === stack)
+      if (!rev) throw new DemoError(400, 'essa versão não é desta stack neste Swarm')
+      return demoStackDeploy(stack, rev.compose, !!body.force, 'rollback')
+    }
+  }
   if (p === '/swarm/stacks') return { stacks: [{ name: 'pagamentos', services: ['pagamentos_api', 'pagamentos_worker'] }, { name: 'borda', services: ['borda_traefik'] }, { name: 'monitor', services: ['monitor_node-exporter'] }] }
   if (p === '/swarm/secrets') return { secrets: [{ id: 'x1', name: 'pagamentos_psp_token' }, { id: 'x2', name: 'pagamentos_db_url' }] }
   if (p === '/swarm/configs') return { configs: [{ id: 'y1', name: 'borda_traefik_yml' }] }
@@ -1141,9 +1153,142 @@ function swarmCluster() {
 }
 
 class DemoError extends Error {
-  constructor(public status: number, message: string) {
+  constructor(
+    public status: number,
+    message: string,
+    public extra: Record<string, unknown> = {},
+  ) {
     super(message)
   }
+}
+
+// ── Swarm stacks: the editor, the placement check and the versions ───────
+type DemoStackRev = { id: string; project: string; at: string; actor: string; action: string; compose: string; kind: 'swarm' }
+
+const PAGAMENTOS_V1 = `services:
+  api:
+    image: registry.gitlab.com/acme/pagamentos:9b2c771
+    environment:
+      DB_URL: postgres://pagamentos@db:5432/pagamentos
+    ports:
+      - "8080:8080"
+    deploy:
+      replicas: 3
+      placement:
+        constraints:
+          - node.role == worker
+      update_config:
+        order: start-first
+  worker:
+    image: registry.gitlab.com/acme/pagamentos:9b2c771
+    command: ["./worker"]
+    deploy:
+      replicas: 2
+      placement:
+        constraints:
+          - node.hostname == worker-2
+`
+const PAGAMENTOS_V2 = PAGAMENTOS_V1.split('9b2c771').join('4e1d9a0')
+
+const BORDA_GENERATED = `version: "3.8"
+services:
+  traefik:
+    image: traefik:v3.1
+    command: ["--providers.swarm=true", "--entrypoints.web.address=:80"]
+    ports:
+      - target: 80
+        published: 80
+        protocol: tcp
+        mode: ingress
+    volumes:
+      - type: bind
+        source: /var/run/docker.sock
+        target: /var/run/docker.sock
+        read_only: true
+    deploy:
+      mode: global
+      placement:
+        constraints:
+          - node.role == manager
+`
+
+const MONITOR_GENERATED = `version: "3.8"
+services:
+  node-exporter:
+    image: prom/node-exporter:v1.8.2
+    deploy:
+      mode: global
+`
+
+const demoStackRevs: DemoStackRev[] = [
+  { id: 'sw2', project: 'pagamentos', at: ago(3_600), actor: 'ana@acme.dev', action: 'deploy', compose: PAGAMENTOS_V2, kind: 'swarm' },
+  { id: 'sw1', project: 'pagamentos', at: ago(86_400 * 2), actor: 'ci@acme.dev', action: 'deploy', compose: PAGAMENTOS_V1, kind: 'swarm' },
+]
+const demoGenerated: Record<string, string> = { borda: BORDA_GENERATED, monitor: MONITOR_GENERATED }
+
+function demoStackCompose(stack: string) {
+  const revs = demoStackRevs.filter((r) => r.project === stack)
+  const services = demoStackServices(stack)
+  if (revs.length > 0) return { stack, compose: revs[0].compose, source: 'dockpilot', revision: revs[0], services }
+  const gen = demoGenerated[stack]
+  if (!gen) throw new DemoError(404, `a stack ${stack} não existe neste Swarm`)
+  return {
+    stack, compose: gen, source: 'generated', services,
+    notes: [
+      'Compose escrito a partir dos serviços rodando: confira antes de subir.',
+      'Secrets e configs entram como external: o conteúdo não sai do Swarm.',
+    ],
+  }
+}
+
+function demoStackServices(stack: string): string[] {
+  const svc: Record<string, string[]> = { pagamentos: ['api', 'worker'], borda: ['traefik'], monitor: ['node-exporter'] }
+  return svc[stack] || []
+}
+
+// demoPlacement reads the constraints of each service the way the server
+// does for hostnames and roles, against the demo cluster.
+function demoPlacement(compose: string) {
+  const nodes = swarmCluster().nodes
+  const problems: { service: string; constraints: string[]; reason: string }[] = []
+  const byService: Record<string, string[]> = {}
+  let current = ''
+  for (const line of compose.split('\n')) {
+    const svc = line.match(/^ {2}([A-Za-z0-9_.-]+):\s*$/)
+    if (svc) current = svc[1]
+    const c = line.match(/^\s*-\s*["']?(node\.(?:hostname|role)\s*(?:==|!=)\s*[^"'\s]+)/)
+    if (c && current) (byService[current] ||= []).push(c[1])
+  }
+  for (const [service, cons] of Object.entries(byService)) {
+    const fits = (n: (typeof nodes)[number]) =>
+      cons.every((c) => {
+        const [, key, op, want] = c.match(/node\.(hostname|role)\s*(==|!=)\s*(\S+)/) || []
+        const have = key === 'hostname' ? n.hostname : n.role
+        const eq = have.toLowerCase() === (want || '').toLowerCase()
+        return op === '==' ? eq : !eq
+      })
+    const matching = nodes.filter(fits)
+    const up = matching.filter((n) => n.state === 'ready' && n.availability === 'active')
+    if (up.length > 0) continue
+    const reason = matching.length
+      ? `só ${matching.map((n) => `${n.hostname} (${n.state !== 'ready' ? n.state : n.availability})`).join(', ')} atende ${cons.join(' e ')}, e não recebe tarefas agora`
+      : `nenhum node atende ${cons.join(' e ')} (nodes: ${nodes.map((n) => n.hostname).sort().join(', ')})`
+    problems.push({ service, constraints: cons, reason })
+  }
+  return problems
+}
+
+function demoStackDeploy(stack: string, compose: string, force: boolean, action: string) {
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(stack || '')) throw new DemoError(400, 'nome de stack inválido: use letras, números, - e _')
+  if (!compose.trim()) throw new DemoError(400, 'compose vazio')
+  const problems = force ? [] : demoPlacement(compose)
+  if (problems.length > 0) {
+    throw new DemoError(422, 'as tarefas ficariam pendentes: ' + problems.map((p) => `${p.service}: ${p.reason}`).join('; '), { code: 'placement', problems })
+  }
+  const rev: DemoStackRev = { id: `sw${demoStackRevs.length + 1}_${Date.now() % 100000}`, project: stack, at: new Date().toISOString(), actor: 'demo@dockpilot.dev', action, compose, kind: 'swarm' }
+  demoStackRevs.unshift(rev)
+  const names = Array.from(compose.matchAll(/^ {2}([A-Za-z0-9_.-]+):\s*$/gm)).map((m) => `${stack}_${m[1]}`)
+  return { output: names.map((n) => `Updating service ${n}`).join('\n'), revision: rev }
 }
 
 // ── Streaming container logs ─────────────────────────────────────────────
@@ -1366,7 +1511,8 @@ export function installDemo() {
       return new Response(JSON.stringify(data ?? {}), { status: 200, headers: { 'Content-Type': 'application/json' } })
     } catch (e) {
       const status = e instanceof DemoError ? e.status : appsErrorStatus(e) ?? 500
-      return new Response(JSON.stringify({ error: (e as Error).message }), { status, headers: { 'Content-Type': 'application/json' } })
+      const extra = e instanceof DemoError ? e.extra : {}
+      return new Response(JSON.stringify({ error: (e as Error).message, ...extra }), { status, headers: { 'Content-Type': 'application/json' } })
     }
   }
 

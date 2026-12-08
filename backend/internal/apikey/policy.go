@@ -43,6 +43,7 @@ var mutatingTools = map[string]string{
 	"swarm_config_create":        "/api/swarm/configs",
 	"swarm_config_delete":        "/api/swarm/configs/x",
 	"swarm_stack_deploy":         "/api/swarm/stacks",
+	"swarm_stack_rollback":       "/api/swarm/stacks/x/rollback",
 	"swarm_stack_remove":         "/api/swarm/stacks/x",
 	"k8s_scale":                  "/api/k8s/scale",
 	"k8s_rollout":                "/api/k8s/rollout",
@@ -173,6 +174,12 @@ var scopedTools = map[string]toolScope{
 	"gitops_sync":     {ScopeStack, "stack"},
 	"gitops_approve":  {ScopeStack, "stack"},
 	"deploy_template": {ScopeStack, "stack"},
+	// Swarm stacks: a key limited to a stack opens, deploys and rolls back
+	// only that one.
+	"swarm_stack_compose":   {ScopeStack, "name"},
+	"swarm_stack_deploy":    {ScopeStack, "name"},
+	"swarm_stack_revisions": {ScopeStack, "name"},
+	"swarm_stack_rollback":  {ScopeStack, "name"},
 
 	"list_apps":    {ScopeApp, ""},
 	"list_runs":    {ScopeApp, "app"},

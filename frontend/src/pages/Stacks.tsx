@@ -60,6 +60,9 @@ export default function Stacks() {
             return (
               <Card key={key} className="overflow-hidden">
                 <button
+                  type="button"
+                  aria-expanded={open}
+                  aria-controls={`stack-${key}`}
                   onClick={() => setExpanded(open ? null : key)}
                   className="w-full text-left px-4 py-3.5 flex items-center justify-between hover:bg-elevated/40 transition-colors"
                 >
@@ -71,12 +74,12 @@ export default function Stacks() {
                     <span className="text-xs font-mono text-text-muted tabular-nums">
                       {st.running}/{st.total} · crit {st.critical}
                     </span>
-                    <span className={`text-text-faint text-xs transition-transform ${open ? 'rotate-180' : ''}`}>▾</span>
+                    <span aria-hidden className={`text-text-faint text-xs transition-transform ${open ? 'rotate-180' : ''}`}>▾</span>
                   </div>
                 </button>
 
                 {open && (
-                  <div className="border-t border-border px-4 py-4 space-y-3 bg-panel2">
+                  <div id={`stack-${key}`} className="border-t border-border px-4 py-4 space-y-3 bg-panel2">
                     {st.cascadeNotes?.length > 0 && (
                       <div className="alert-warning text-xs">
                         <div>
@@ -127,5 +130,11 @@ export default function Stacks() {
 function SeverityDot({ severity }: { severity: string }) {
   const c =
     severity === 'critical' ? 'bg-danger' : severity === 'warning' ? 'bg-warning' : 'bg-success'
-  return <span className={`inline-block w-2 h-2 rounded-full ${c}`} />
+  const label = severity === 'critical' ? 'crítico' : severity === 'warning' ? 'com aviso' : 'saudável'
+  return (
+    <>
+      <span aria-hidden className={`inline-block w-2 h-2 rounded-full ${c}`} />
+      <span className="sr-only">{label}:</span>
+    </>
+  )
 }
