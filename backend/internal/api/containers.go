@@ -1,6 +1,8 @@
 package api
 
 import (
+	"dockerpilot/internal/secrets"
+
 	"encoding/json"
 	"io"
 	"net/http"
@@ -39,10 +41,14 @@ func (s *Server) listContainers(w http.ResponseWriter, r *http.Request) {
 	}
 
 	u := userFromContext(r)
+	hide := belowOperator(r)
 	out := make([]ContainerSummary, 0, len(list))
 	for _, c := range list {
-		if !inStackScope(u, c.Labels) {
+		if !scopeAllowsLabels(u, c.Labels) {
 			continue
+		}
+		if hide {
+			c.Labels = secrets.RedactLabels(c.Labels)
 		}
 		name := ""
 		if len(c.Names) > 0 {
@@ -67,6 +73,17 @@ func (s *Server) inspectContainer(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeErr(w, err)
 		return
+	}
+	if belowOperator(r) {
+		// Environment values are where compose and the vault put passwords.
+		// Read-only roles see the variable names, not the values.
+		if info.Config != nil {
+			info.Config.Env = secrets.RedactEnv(info.Config.Env)
+			info.Config.Cmd = nil
+			info.Config.Entrypoint = nil
+			info.Config.Labels = secrets.RedactLabels(info.Config.Labels)
+		}
+		info.Args = nil
 	}
 	writeJSON(w, info)
 }

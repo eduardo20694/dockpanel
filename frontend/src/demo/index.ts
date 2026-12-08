@@ -5,6 +5,7 @@
 import type { CIEnvironment, CIMetrics, CIRun, DayStat, DeployEntry, Diagnosis, GitRepo, Pipeline, PreviewEnv, ScheduleView, StepState } from '../api/pipelineTypes'
 import { logText, snapshot, type SimRun } from './sim'
 import { readSteps } from '../lib/specLite'
+import { appsErrorStatus, appsRoute, DemoEventSource } from './apps'
 
 const AUTH_KEY = 'dockpilot-demo-session'
 const USER = { id: 'admin', email: 'ana@org.dev', name: 'Ana Costa', role: 'admin', orgId: 'default' }
@@ -697,8 +698,13 @@ const route: Handler = (p, method, url, body) => {
   }
   if (p === '/reports') return { id: 'r1', markdown: `# ${body.title || 'Relatório de atendimento'}\n\n**Incidente:** ${body.incident || 'api em crash loop após o ship 1.4.0'}\n\n**Estado final:** ${body.finalState || 'rollback para 1.3.0, saudável'}\n` }
 
-  // CI/CD
+  // CI/CD: pipelines
   if (p.startsWith('/cicd/')) return cicd(p.slice('/cicd'.length), method, url, body)
+  // CI/CD: apps (repo → build → deploy), their runs and the HTTPS proxy
+  if (/^\/(apps|runs|edge)(\/|$)/.test(p)) {
+    const res = appsRoute(p, method, url, body)
+    if (res !== undefined) return res
+  }
 
   return {}
 }
@@ -1332,10 +1338,20 @@ export function installDemo() {
       const data = route(p, method, url, body)
       return new Response(JSON.stringify(data ?? {}), { status: 200, headers: { 'Content-Type': 'application/json' } })
     } catch (e) {
-      const status = e instanceof DemoError ? e.status : 500
+      const status = e instanceof DemoError ? e.status : appsErrorStatus(e) ?? 500
       return new Response(JSON.stringify({ error: (e as Error).message }), { status, headers: { 'Content-Type': 'application/json' } })
     }
   }
+
+  // The Apps run log streams over EventSource, which the fetch stand-in can't see.
+  const RealEventSource = window.EventSource
+  const PatchedES = function (url: string | URL, init?: EventSourceInit) {
+    const u = new URL(String(url), window.location.origin)
+    if (u.origin === window.location.origin && /^\/api\/runs\/[^/]+\/stream$/.test(u.pathname)) return new DemoEventSource(u.pathname)
+    return new RealEventSource(url, init)
+  } as unknown as typeof EventSource
+  Object.assign(PatchedES, { CONNECTING: 0, OPEN: 1, CLOSED: 2, prototype: RealEventSource.prototype })
+  window.EventSource = PatchedES
 
   const RealSocket = window.WebSocket
   const Patched = function (this: unknown, url: string | URL, protocols?: string | string[]) {

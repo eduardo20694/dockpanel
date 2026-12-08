@@ -92,6 +92,15 @@ func (h *HTTPRegistry) token(ctx context.Context, ref Ref, registry, user, pass,
 	if realm == "" {
 		return "", nil
 	}
+	// The registry chooses the realm: accept only https, and send the
+	// credentials there only when it belongs to the registry's own domain.
+	ru, err := url.Parse(realm)
+	if err != nil || ru.Scheme != "https" || ru.Host == "" || ru.User != nil {
+		return "", fmt.Errorf("realm de autenticação inválido")
+	}
+	if !sameSite(ru.Hostname(), hostOnly(registry)) {
+		user, pass = "", ""
+	}
 	q := url.Values{}
 	if service != "" {
 		q.Set("service", service)
@@ -101,7 +110,35 @@ func (h *HTTPRegistry) token(ctx context.Context, ref Ref, registry, user, pass,
 	} else {
 		q.Set("scope", "repository:"+ref.Repo+":pull")
 	}
-	return h.fetchToken(ctx, realm+"?"+q.Encode(), user, pass)
+	sep := "?"
+	if strings.Contains(realm, "?") {
+		sep = "&"
+	}
+	return h.fetchToken(ctx, realm+sep+q.Encode(), user, pass)
+}
+
+func hostOnly(hostport string) string {
+	if u, err := url.Parse("https://" + hostport); err == nil {
+		return u.Hostname()
+	}
+	return hostport
+}
+
+// sameSite reports whether a and b share their last two DNS labels
+// (auth.example.com and registry.example.com do).
+func sameSite(a, b string) bool {
+	a, b = strings.ToLower(strings.TrimSuffix(a, ".")), strings.ToLower(strings.TrimSuffix(b, "."))
+	if a == b {
+		return true
+	}
+	tail := func(h string) string {
+		parts := strings.Split(h, ".")
+		if len(parts) < 2 {
+			return h
+		}
+		return strings.Join(parts[len(parts)-2:], ".")
+	}
+	return strings.Contains(a, ".") && strings.Contains(b, ".") && tail(a) == tail(b)
 }
 
 func (h *HTTPRegistry) fetchToken(ctx context.Context, raw, user, pass string) (string, error) {

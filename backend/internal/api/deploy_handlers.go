@@ -32,14 +32,27 @@ func (s *Server) deployCompose(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "corpo inválido", http.StatusBadRequest)
 		return
 	}
+	// The Docker host always comes from the configured environments. A value
+	// in the body would reach `ssh` and `DOCKER_HOST` unchecked.
 	dockerHost, err := s.selectedDockerHost(r)
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
+	if !deploy.SafeDockerHost(dockerHost) {
+		writeBadRequest(w, simpleError("host Docker inválido"))
+		return
+	}
 	req.DockerHost = dockerHost
 	// projectPath names a folder on that host.
 	req.RemoteProject = deploy.IsSSHHost(dockerHost)
+	checked, err := deploy.CheckPathFor(req.DockerHost, req.ProjectPath)
+	if err != nil {
+		writeBadRequest(w, err)
+		return
+	}
+	req.ProjectPath = checked
+	req.ExtraEnv, req.SecretFiles = nil, nil
 
 	// up implícito: build + detach quando action=up e flags omitidas
 	if req.Action == "" || req.Action == "up" {
@@ -88,6 +101,12 @@ func (s *Server) deployComposeStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req := deploy.ComposeRequest{ProjectPath: path, Action: "ps", DockerHost: dockerHost, RemoteProject: deploy.IsSSHHost(dockerHost)}
+	checked, err := deploy.CheckPathFor(req.DockerHost, req.ProjectPath)
+	if err != nil {
+		writeBadRequest(w, err)
+		return
+	}
+	req.ProjectPath = checked
 	services, res, err := deploy.ListServices(r.Context(), req)
 	if err != nil {
 		writeErr(w, err)
@@ -97,4 +116,18 @@ func (s *Server) deployComposeStatus(w http.ResponseWriter, r *http.Request) {
 		"services": services,
 		"result":   res,
 	})
+}
+
+// dockerHostFor returns the DOCKER_HOST of the environment the request names.
+func (s *Server) dockerHostFor(r *http.Request) string {
+	if s.Hosts == nil {
+		return ""
+	}
+	hostID := dockerclient.HostIDFromRequest(hostHeader(r), r.URL.Query().Get("host"))
+	for _, h := range s.Hosts.List() {
+		if h.ID == hostID || (hostID == "" && h.ID == s.Hosts.DefaultID()) {
+			return h.DockerHost
+		}
+	}
+	return ""
 }

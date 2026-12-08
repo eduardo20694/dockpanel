@@ -2,12 +2,12 @@ package main
 
 import (
 	"context"
-	"errors"
 	"log"
 	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -17,6 +17,7 @@ import (
 	"dockerpilot/internal/apikey"
 	"dockerpilot/internal/audit"
 	"dockerpilot/internal/auth"
+	"dockerpilot/internal/cicd"
 	"dockerpilot/internal/collector"
 	"dockerpilot/internal/discover"
 	"dockerpilot/internal/dockerclient"
@@ -90,13 +91,21 @@ func main() {
 	if err != nil {
 		log.Fatalf("auth: %v", err)
 	}
+	dataDir := envx.DataDir()
 	if authSvc.Enabled {
+		// Logout and password changes revoke tokens; the list outlives restarts.
+		rev, err := auth.OpenRevocations(dataDir)
+		if err != nil {
+			log.Fatalf("auth: lista de revogação: %v", err)
+		}
+		authSvc.Revoked = rev
 		log.Printf("auth: login ativo (admin env)")
+	} else if envx.InsecureNoAuth() {
+		log.Printf("AVISO: DOCKERPILOT_INSECURE_NO_AUTH=1 — a API está aberta sem login e controla o Docker deste host")
 	} else {
-		log.Printf("auth: desabilitado (defina DOCKERPILOT_ADMIN_EMAIL e DOCKERPILOT_ADMIN_PASSWORD)")
+		log.Printf("auth: login não configurado — a API responde 503 até definir DOCKERPILOT_ADMIN_EMAIL e DOCKERPILOT_ADMIN_PASSWORD (ou DOCKERPILOT_INSECURE_NO_AUTH=1 em laboratório)")
 	}
 
-	dataDir := envx.DataDir()
 	var auditLog *audit.Log
 	if al, err := audit.Open(dataDir); err != nil {
 		log.Printf("aviso: auditoria desabilitada: %v", err)
@@ -203,35 +212,72 @@ func main() {
 		agentHub = agent.NewHub(ca)
 	}
 
+	// CI/CD: apps built and deployed from Git, webhooks, deploy hooks, previews.
+	var cicdEngine *cicd.Engine
+	var sealer cicd.Sealer
+	var secretSource cicd.SecretSource
+	if secretStore != nil {
+		sealer, secretSource = secretStore, secretStore
+	}
+	if cs, err := cicd.Open(filepath.Join(dataDir, "cicd"), sealer); err != nil {
+		log.Printf("aviso: CI/CD desabilitado: %v", err)
+	} else {
+		resolveHost := func(id string) (string, bool) {
+			if id == "" {
+				id = pool.DefaultID()
+			}
+			for _, h := range pool.List() {
+				if h.ID == id {
+					if h.Kind == "kubernetes" || h.Kind == "k8s" {
+						return "", false
+					}
+					return h.DockerHost, true
+				}
+			}
+			return "", false
+		}
+		cicdEngine = cicd.NewEngine(cs, resolveHost, secretSource)
+		cicdEngine.Audit = func(ev audit.Event) {
+			if auditLog != nil {
+				_ = auditLog.Append(ev)
+			}
+		}
+		cicdEngine.Notify = func(severity, title, body string) { _ = notifier.SendSeverity(severity, title, body, nil) }
+		cicdEngine.Start(ctx)
+	}
+
 	server := api.NewServerFromDeps(api.Deps{
 		Hosts: pool, Store: st, LogStore: logStore, Auth: authSvc,
 		Audit: auditLog, Orgs: orgs, Resolved: resolvedStore, DataDir: dataDir,
 		Keys: keys, GitOps: gitStore, Secrets: secretStore, Updates: updateSvc, Kube: kubeSet, Agents: agentHub, MFA: mfaStore,
-		Pipelines: ciSvc, Nodes: nodes,
+		Pipelines: ciSvc, Nodes: nodes, CICD: cicdEngine,
 	})
 
 	port := os.Getenv("PORT")
 	if port == "" {
 		port = "8080"
 	}
+	addr := strings.TrimSpace(envx.Get("LISTEN"))
+	if addr == "" {
+		addr = ":" + port
+	}
 
 	srv := &http.Server{
-		Addr:              ":" + port,
+		Addr:              addr,
 		Handler:           server.Router,
 		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       120 * time.Second,
+		MaxHeaderBytes:    64 << 10,
+		// No Read/WriteTimeout: logs, terminals and SSE stay open for long.
 	}
-	// SIGTERM (docker stop) cancels ctx: stop accepting requests, let the
-	// ones in flight finish, then return so the deferred cleanups run.
 	go func() {
 		<-ctx.Done()
-		shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancelShutdown()
-		_ = srv.Shutdown(shutdownCtx)
+		shutdown, done := context.WithTimeout(context.Background(), 10*time.Second)
+		defer done()
+		_ = srv.Shutdown(shutdown)
 	}()
-
-	log.Printf("dockpilot backend ouvindo em :%s", port)
-	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+	log.Printf("dockpilot backend ouvindo em %s", addr)
+	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		log.Fatal(err)
 	}
-	log.Printf("dockpilot backend encerrado")
 }

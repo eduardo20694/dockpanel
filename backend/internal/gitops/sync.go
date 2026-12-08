@@ -2,6 +2,7 @@ package gitops
 
 import (
 	"context"
+	"dockerpilot/internal/secrets"
 	"errors"
 	"strings"
 	"time"
@@ -57,13 +58,16 @@ func (s *Store) Preview(ctx context.Context, stack string) (string, error) {
 		return "", errors.New("stack não vinculada")
 	}
 	if link.Pending != nil && link.Pending.Diff != "" {
-		return link.Pending.Diff, nil
+		return secrets.Redact(link.Pending.Diff), nil
+	}
+	if !s.globalOn() || !link.Enabled {
+		return "", errors.New("gitops desativado para esta stack")
 	}
 	remote, err := s.fetcher().Fetch(ctx, link)
 	if err != nil {
 		return "", err
 	}
-	return Diff(link.Applied, string(remote.Compose)), nil
+	return secrets.Redact(Diff(link.Applied, string(remote.Compose))), nil
 }
 
 func (s *Store) applyContent(ctx context.Context, link Link, commit string, compose []byte, diff, trigger, actor string, aud *audit.Log) (Event, error) {
@@ -104,7 +108,7 @@ func (s *Store) record(stack, trigger, status, commit, diff, detail, actor strin
 	}
 	ev := Event{
 		At: time.Now().UTC(), Stack: stack, Trigger: trigger, Status: status,
-		Commit: commit, Diff: diff, Detail: detail, Actor: actor,
+		Commit: commit, Diff: secrets.Redact(diff), Detail: detail, Actor: actor,
 	}
 	s.mu.Lock()
 	s.doc.History = append(s.doc.History, ev)
@@ -115,7 +119,7 @@ func (s *Store) record(stack, trigger, status, commit, diff, detail, actor strin
 	s.mu.Unlock()
 	if aud != nil {
 		_ = aud.Append(audit.Event{
-			At: ev.At, Actor: actor, Action: "gitops " + status + " " + stack,
+			At: ev.At, Actor: actor, OrgID: s.OrgOf(stack), Action: "gitops " + status + " " + stack,
 			Status: 200, Detail: "trigger:" + trigger + " commit:" + commit,
 		})
 	}
@@ -240,5 +244,8 @@ func sanitizeErr(err error, secret string) string {
 	if secret != "" {
 		msg = strings.ReplaceAll(msg, secret, "***")
 	}
-	return clip(msg, 300)
+	if t := strings.TrimSpace(secret); t != "" {
+		msg = strings.ReplaceAll(msg, t, "***")
+	}
+	return clip(secrets.Redact(msg), 300)
 }

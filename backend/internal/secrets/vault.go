@@ -112,8 +112,11 @@ func (s *Store) Put(orgID, stack, name, kind, target, value string) (Meta, error
 	if target == "" {
 		target = name
 	}
-	if kind == "file" && (strings.Contains(target, "..") || filepath.IsAbs(target)) {
+	if kind == "file" && (strings.Contains(target, "..") || filepath.IsAbs(target) || strings.HasPrefix(target, "-")) {
 		return Meta{}, errors.New("caminho de arquivo inválido")
+	}
+	if kind == "env" && !envx.SafeEnvName(target) {
+		return Meta{}, errors.New("nome de variável inválido ou reservado (LD_*, DOCKER_*, PATH...)")
 	}
 	nonce := make([]byte, 12)
 	if _, err := rand.Read(nonce); err != nil {
@@ -244,6 +247,51 @@ func (s *Store) Materialize(orgID, stack string) (map[string]string, map[string]
 		}
 	}
 	return env, files, nil
+}
+
+// Seal encrypts a value kept by another store (CI/CD repository credentials,
+// webhook secrets) with the vault key. aad binds the box to its owner and
+// field, so a box copied into another record does not open.
+func (s *Store) Seal(aad string, plain []byte) (string, error) {
+	gcm, err := s.aead()
+	if err != nil {
+		return "", err
+	}
+	nonce := make([]byte, gcm.NonceSize())
+	if _, err := rand.Read(nonce); err != nil {
+		return "", err
+	}
+	box := gcm.Seal(nil, nonce, plain, []byte(aad))
+	return base64.StdEncoding.EncodeToString(append(nonce, box...)), nil
+}
+
+// Unseal opens a value made by Seal with the same aad.
+func (s *Store) Unseal(aad, sealed string) ([]byte, error) {
+	gcm, err := s.aead()
+	if err != nil {
+		return nil, err
+	}
+	raw, err := base64.StdEncoding.DecodeString(sealed)
+	if err != nil || len(raw) < gcm.NonceSize()+gcm.Overhead() {
+		return nil, errors.New("valor selado inválido")
+	}
+	n := gcm.NonceSize()
+	plain, err := gcm.Open(nil, raw[:n], raw[n:], []byte(aad))
+	if err != nil {
+		return nil, errors.New("não foi possível abrir o valor com a chave mestra atual")
+	}
+	return plain, nil
+}
+
+func (s *Store) aead() (cipher.AEAD, error) {
+	if s == nil || len(s.key) != 32 {
+		return nil, ErrNoKey
+	}
+	block, err := aes.NewCipher(s.key)
+	if err != nil {
+		return nil, err
+	}
+	return cipher.NewGCM(block)
 }
 
 func (s *Store) flush() error {

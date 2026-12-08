@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+
+	"dockerpilot/internal/envx"
 )
 
 // Preset names the built-in OIDC issuers.
@@ -138,28 +140,32 @@ func (o OIDC) Exchange(ctx context.Context, code string) (User, error) {
 }
 
 func (o OIDC) VerifyRS256(ctx context.Context, idToken, jwksURL string) (User, error) {
+	if o.Issuer == "" || o.ClientID == "" {
+		return User{}, errors.New("OIDC sem issuer ou client id")
+	}
 	keys, err := o.fetchJWKS(ctx, jwksURL)
 	if err != nil {
 		return User{}, err
 	}
 	parsed, err := jwt.Parse(idToken, func(t *jwt.Token) (any, error) {
-		if t.Method.Alg() != jwt.SigningMethodRS256.Alg() {
-			return nil, errors.New("algoritmo inesperado")
-		}
 		kid, _ := t.Header["kid"].(string)
-		pub, ok := keys[kid]
-		if !ok {
+		if pub, ok := keys[kid]; ok {
+			return pub, nil
+		}
+		// Without a kid only a single-key JWKS is unambiguous.
+		if kid == "" && len(keys) == 1 {
 			for _, k := range keys {
-				pub = k
-				ok = true
-				break
+				return k, nil
 			}
 		}
-		if !ok {
-			return nil, errors.New("jwks sem chave")
-		}
-		return pub, nil
-	})
+		return nil, errors.New("chave do token não está no JWKS")
+	},
+		jwt.WithValidMethods([]string{jwt.SigningMethodRS256.Alg()}),
+		jwt.WithIssuer(strings.TrimRight(o.Issuer, "/")),
+		jwt.WithAudience(o.ClientID),
+		jwt.WithExpirationRequired(),
+		jwt.WithLeeway(time.Minute),
+	)
 	if err != nil || !parsed.Valid {
 		return User{}, errors.New("ID token inválido")
 	}
@@ -167,10 +173,15 @@ func (o OIDC) VerifyRS256(ctx context.Context, idToken, jwksURL string) (User, e
 	if !ok {
 		return User{}, errors.New("claims inválidas")
 	}
-	if iss, _ := claims["iss"].(string); iss != "" && o.Issuer != "" && iss != o.Issuer {
-		return User{}, errors.New("issuer não confere")
+	if v, present := claims["email_verified"]; present {
+		if b, ok := v.(bool); !ok || !b {
+			return User{}, errors.New("email não verificado no provedor")
+		}
 	}
-	email := firstClaim(claims, "email", "preferred_username", "upn")
+	email := strings.ToLower(firstClaim(claims, "email"))
+	if email == "" && envx.Bool("OIDC_ALLOW_USERNAME") {
+		email = strings.ToLower(firstClaim(claims, "preferred_username", "upn"))
+	}
 	if email == "" {
 		return User{}, errors.New("token sem email")
 	}
@@ -178,9 +189,17 @@ func (o OIDC) VerifyRS256(ctx context.Context, idToken, jwksURL string) (User, e
 	if name == "" {
 		name = email
 	}
+	roleClaim := ""
+	if envx.Bool("OIDC_TRUST_ROLE_CLAIM") {
+		roleClaim = firstClaim(claims, "role")
+	}
+	orgID := envx.Get("OIDC_ORG")
+	if orgID == "" {
+		orgID = "default"
+	}
 	return User{
-		ID: "sso:" + strings.ToLower(email), Email: strings.ToLower(email), Name: name,
-		Role: mapRole(firstClaim(claims, "role"), claimGroups(claims["groups"])), OrgID: "default",
+		ID: "sso:" + email, Email: email, Name: name,
+		Role: mapRole(roleClaim, claimGroups(claims["groups"])), OrgID: orgID, Src: SrcSSO,
 	}, nil
 }
 
@@ -194,6 +213,9 @@ func (o OIDC) fetchJWKS(ctx context.Context, raw string) (map[string]*rsa.Public
 		return nil, err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("jwks %d", resp.StatusCode)
+	}
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	var doc struct {
 		Keys []struct {
@@ -219,11 +241,18 @@ func (o OIDC) fetchJWKS(ctx context.Context, raw string) (map[string]*rsa.Public
 		if err != nil {
 			continue
 		}
+		if len(eBytes) == 0 || len(eBytes) > 4 {
+			continue
+		}
 		e := 0
 		for _, b := range eBytes {
 			e = e<<8 + int(b)
 		}
-		out[k.Kid] = &rsa.PublicKey{N: new(big.Int).SetBytes(nBytes), E: e}
+		pub := &rsa.PublicKey{N: new(big.Int).SetBytes(nBytes), E: e}
+		if e < 3 || e%2 == 0 || pub.N.BitLen() < 2048 {
+			continue // weak or malformed key
+		}
+		out[k.Kid] = pub
 	}
 	if len(out) == 0 {
 		return nil, errors.New("jwks vazio")

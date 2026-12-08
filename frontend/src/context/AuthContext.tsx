@@ -27,7 +27,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const refresh = useCallback(async () => {
     try {
       const cfg = await api.auth.config()
-      if (!cfg.enabled) {
+      // Without login the panel opens only when the server runs in the explicit
+      // insecure mode; otherwise the login screen shows the setup error.
+      if (!cfg.enabled && cfg.open) {
         setAuthEnabled(false)
         setUser(null)
         return

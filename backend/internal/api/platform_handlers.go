@@ -38,8 +38,21 @@ func (s *Server) gitopsStatus(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, gitops.Status{Stacks: []gitops.StackPublic{}, History: []gitops.Event{}})
 		return
 	}
-	writeJSON(w, s.GitOps.Status())
+	writeJSON(w, s.gitopsView(r))
 }
+
+// gitopsView is the GitOps status for the caller's organization; diffs only
+// for operators and admins.
+func (s *Server) gitopsView(r *http.Request) gitops.Status {
+	return s.GitOps.StatusFor(orgOf(r), !belowOperator(r))
+}
+
+// gitopsStackAllowed is true when the stack was linked by the caller's organization.
+func (s *Server) gitopsStackAllowed(r *http.Request, stack string) bool {
+	return s.GitOps.OrgOf(stack) == orgOf(r)
+}
+
+var gitopsFetchLimiter = newWindowLimiter(1000)
 
 func (s *Server) gitopsGlobal(w http.ResponseWriter, r *http.Request) {
 	if s.GitOps == nil {
@@ -55,11 +68,16 @@ func (s *Server) gitopsGlobal(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"error":"json inválido"}`, http.StatusBadRequest)
 		return
 	}
+	if u := userFromContext(r); u != nil && (u.Role != rbac.RoleAdmin || orgOf(r) != "default") {
+		// The global switch and the webhook secret serve every organization.
+		writeForbidden(w, "só o admin da organização principal altera o GitOps global")
+		return
+	}
 	if err := s.GitOps.SetGlobal(gitops.GlobalInput{Enabled: body.Enabled, PollSeconds: body.PollSeconds, WebhookSecret: body.WebhookSecret}); err != nil {
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, s.GitOps.Status())
+	writeJSON(w, s.gitopsView(r))
 }
 
 func (s *Server) gitopsUpsert(w http.ResponseWriter, r *http.Request) {
@@ -85,10 +103,10 @@ func (s *Server) gitopsUpsert(w http.ResponseWriter, r *http.Request) {
 		Credential: body.Credential, Mode: body.Mode,
 	})
 	if err != nil {
-		writeErr(w, err)
+		writeBadRequest(w, err)
 		return
 	}
-	writeJSON(w, s.GitOps.Status())
+	writeJSON(w, s.gitopsView(r))
 }
 
 func (s *Server) gitopsSync(w http.ResponseWriter, r *http.Request) {
@@ -104,12 +122,17 @@ func (s *Server) gitopsRun(w http.ResponseWriter, r *http.Request, trigger strin
 		writeErr(w, simpleError("gitops indisponível"))
 		return
 	}
-	ev, err := s.GitOps.Sync(r.Context(), chi.URLParam(r, "stack"), trigger, actorOf(r), s.Audit)
+	stack := chi.URLParam(r, "stack")
+	if !s.gitopsStackAllowed(r, stack) {
+		writeErr(w, simpleError("stack não encontrada"))
+		return
+	}
+	ev, err := s.GitOps.Sync(r.Context(), stack, trigger, actorOf(r), s.Audit)
 	if err != nil && ev.Status == "" {
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, map[string]any{"event": ev, "error": errString(err), "status": s.GitOps.Status()})
+	writeJSON(w, map[string]any{"event": ev, "error": errString(err), "status": s.gitopsView(r)})
 }
 
 func (s *Server) gitopsDiff(w http.ResponseWriter, r *http.Request) {
@@ -117,7 +140,20 @@ func (s *Server) gitopsDiff(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, simpleError("gitops indisponível"))
 		return
 	}
-	diff, err := s.GitOps.Preview(r.Context(), chi.URLParam(r, "stack"))
+	stack := chi.URLParam(r, "stack")
+	if !s.gitopsStackAllowed(r, stack) {
+		writeErr(w, simpleError("stack não encontrada"))
+		return
+	}
+	if belowOperator(r) {
+		writeForbidden(w, "o diff do compose é visível para operator e admin")
+		return
+	}
+	if gitopsFetchLimiter.hit(orgOf(r)+"/"+stack, 15*time.Second) > 1 {
+		w.WriteHeader(http.StatusTooManyRequests)
+		return
+	}
+	diff, err := s.GitOps.Preview(r.Context(), stack)
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -305,15 +341,17 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 		writeForbidden(w, "sessão de consultor não pode ser admin")
 		return
 	}
+	actor := ""
 	if u := userFromContext(r); u != nil {
 		if u.KeyID != "" && (u.Guest || len(u.Hosts) > 0 || len(u.Stacks) > 0) {
 			writeForbidden(w, "chave com escopo não convida consultores")
 			return
 		}
-		if !rbac.CanGrant(u.Role, role) {
-			writeForbidden(w, "papel acima do seu: não é possível convidar como "+role)
-			return
-		}
+		actor = u.Role
+	}
+	if !rbac.CanGrant(actor, role) {
+		writeForbidden(w, "o convite não pode ter papel acima do seu")
+		return
 	}
 	token, key, err := s.Keys.IssueGuest(orgOf(r), body.Name, role, body.Hours, body.Stacks, body.Hosts)
 	if err != nil {
@@ -335,6 +373,15 @@ func (s *Server) revokeSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := chi.URLParam(r, "id")
+	if k, err := s.Keys.Get(orgOf(r), id); err != nil || !k.Guest {
+		// This route only ends consultant sessions; other keys go through /api/api-keys.
+		writeErr(w, simpleError("sessão não encontrada"))
+		return
+	}
+	if err := s.canManageKey(r, id); err != nil {
+		writeForbidden(w, err.Error())
+		return
+	}
 	if err := s.Keys.Revoke(orgOf(r), id); err != nil {
 		writeErr(w, err)
 		return
@@ -349,16 +396,16 @@ func (s *Server) revokeSession(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) sessionTimeline(w http.ResponseWriter, r *http.Request) {
-	id := chi.URLParam(r, "id")
+	id := strings.TrimSpace(chi.URLParam(r, "id"))
 	var events []audit.Event
-	if s.Audit != nil {
+	if s.Audit != nil && id != "" {
 		all, err := s.Audit.List(500)
 		if err != nil {
 			writeErr(w, err)
 			return
 		}
 		for _, ev := range all {
-			if strings.Contains(ev.Detail, "key:"+id) {
+			if audit.ForKey(ev, orgOf(r), id) {
 				events = append(events, ev)
 			}
 		}
@@ -391,6 +438,9 @@ func (s *Server) deployTemplate(w http.ResponseWriter, r *http.Request) {
 	if u := userFromContext(r); u != nil && len(u.Stacks) > 0 && !containsStr(u.Stacks, body.Stack) {
 		http.Error(w, `{"error":"stack fora do escopo"}`, http.StatusForbidden)
 		return
+	}
+	if u := userFromContext(r); u != nil && (u.Guest || len(u.Stacks) > 0 || len(u.Hosts) > 0) {
+		body.ProjectPath = "" // scoped keys deploy only under <data>/stacks/<stack>
 	}
 	dockerHost, err := s.selectedDockerHost(r)
 	if err != nil {
@@ -443,7 +493,7 @@ func (s *Server) createReport(w http.ResponseWriter, r *http.Request) {
 	if s.Audit != nil && body.Session != "" {
 		all, _ := s.Audit.List(500)
 		for _, ev := range all {
-			if strings.Contains(ev.Detail, "key:"+body.Session) {
+			if audit.ForKey(ev, orgOf(r), body.Session) {
 				in.Actions = append(in.Actions, ev.At.Format(time.RFC3339)+" "+ev.Action)
 			}
 		}

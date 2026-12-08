@@ -19,6 +19,9 @@ func (a composeApplier) dir(stack string) string {
 }
 
 func (a composeApplier) write(stack string, compose []byte) (string, error) {
+	if err := ValidStack(stack); err != nil {
+		return "", err
+	}
 	dir := a.dir(stack)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err

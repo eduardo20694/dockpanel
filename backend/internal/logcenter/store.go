@@ -292,6 +292,9 @@ LIMIT ?`, strings.Join(where, " AND "))
 	return res, nil
 }
 
+// maxRangeEntries bounds one EntriesInRange call.
+const maxRangeEntries = 20000
+
 func (s *Store) EntriesInRange(fromMs, toMs int64, severities []string) ([]Entry, error) {
 	q := `SELECT id, host_id, container_id, container_name, stream, ts_ms, message, severity
 FROM log_entries WHERE ts_ms >= ? AND ts_ms <= ?`
@@ -304,7 +307,8 @@ FROM log_entries WHERE ts_ms >= ? AND ts_ms <= ?`
 		}
 		q += " AND severity IN (" + strings.Join(ph, ",") + ")"
 	}
-	q += " ORDER BY ts_ms ASC, id ASC"
+	// Newest maxRangeEntries rows at most, returned oldest first.
+	q = "SELECT * FROM (" + q + " ORDER BY ts_ms DESC, id DESC LIMIT " + strconv.Itoa(maxRangeEntries) + ") ORDER BY ts_ms ASC, id ASC"
 	rows, err := s.db.Query(q, args...)
 	if err != nil {
 		return nil, err

@@ -112,7 +112,7 @@ func TestTrivyDockerArgsExtraCA(t *testing.T) {
 		}
 	}
 	// The CA flags go to docker, before the image name, not to trivy.
-	if strings.Index(args, "SSL_CERT_DIR") > strings.Index(args, trivyDockerImage) {
+	if strings.Index(args, "SSL_CERT_DIR") > strings.Index(args, trivyDockerImage()) {
 		t.Fatalf("flags de CA depois da imagem: %s", args)
 	}
 }

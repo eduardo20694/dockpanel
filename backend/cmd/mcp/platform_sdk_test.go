@@ -17,7 +17,7 @@ func TestPlatformToolsSDK(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("DOCKERPILOT_DATA_DIR", dir)
 	t.Setenv("DOCKERPILOT_SECRETS_KEY", "sdk-master")
-	t.Setenv("DOCKERPILOT_HOSTS", `[{"id":"local","label":"Local","dockerHost":"unix:///var/run/docker.sock"}]`)
+	t.Setenv("DOCKERPILOT_HOSTS", `[{"id":"local","label":"Local","dockerHost":"`+localSock()+`"}]`)
 	pool, err := dockerclient.NewPoolFromEnv()
 	if err != nil {
 		t.Fatal(err)
@@ -29,6 +29,7 @@ func TestPlatformToolsSDK(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = keys.Close() })
 	sec, err := secrets.Open(dir)
 	if err != nil {
 		t.Fatal(err)

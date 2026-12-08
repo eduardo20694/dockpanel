@@ -127,6 +127,9 @@ func WriteComposeFile(projectPath, compose string) (string, error) {
 	if existing, err := findComposeFile(projectPath); err == nil && existing != "" {
 		name = filepath.Join(projectPath, existing)
 	}
+	if err := rejectSymlink(name); err != nil {
+		return "", err
+	}
 	if err := os.WriteFile(name, []byte(compose), 0o644); err != nil {
 		return "", err
 	}

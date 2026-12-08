@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 )
@@ -107,4 +108,17 @@ func (l *Log) List(limit int) ([]Event, error) {
 		all = []Event{}
 	}
 	return all, nil
+}
+
+// ForKey reports whether ev was recorded for the API key keyID inside orgID.
+// An empty keyID matches nothing, so a missing id never returns the whole trail.
+func ForKey(ev Event, orgID, keyID string) bool {
+	keyID = strings.TrimSpace(keyID)
+	if keyID == "" {
+		return false
+	}
+	if orgID != "" && ev.OrgID != "" && ev.OrgID != orgID {
+		return false
+	}
+	return ev.Detail == "key:"+keyID || strings.HasPrefix(ev.Detail, "key:"+keyID+" ")
 }

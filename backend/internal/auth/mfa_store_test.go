@@ -28,7 +28,25 @@ func TestMFARequiresCode(t *testing.T) {
 	if err := s.ConfirmTOTP("ana@org.dev", secret, code, now); err != nil {
 		t.Fatal(err)
 	}
-	if !s.HasTOTP("ana@org.dev") || !s.CheckTOTP("ana@org.dev", code, now) || s.CheckTOTP("ana@org.dev", "000000", now) {
-		t.Fatal("check")
+	if !s.HasTOTP("ana@org.dev") {
+		t.Fatal("TOTP não registrado")
+	}
+	// The code used to confirm cannot log in again: TOTP codes are single use.
+	if s.CheckTOTP("ana@org.dev", code, now) {
+		t.Fatal("replay do código de confirmação aceito")
+	}
+	later := now.Add(30 * time.Second)
+	next, err := TOTPCode(secret, later)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if next != "000000" && s.CheckTOTP("ana@org.dev", "000000", later) {
+		t.Fatal("código errado aceito")
+	}
+	if !s.CheckTOTP("ana@org.dev", next, later) {
+		t.Fatal("código novo recusado")
+	}
+	if s.CheckTOTP("ana@org.dev", next, later) {
+		t.Fatal("replay aceito")
 	}
 }

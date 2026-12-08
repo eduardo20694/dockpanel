@@ -15,6 +15,9 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock
       - dockpanel-data:/data
       - ${DOCKPANEL_PROJECT_DIR:-.}:/opt/dockpanel:ro
+      # CI/CD: checkouts dos apps compose. O mesmo caminho dos dois lados, para
+      # que bind mounts do repositório (./nginx.conf) existam para o Docker do host.
+      - ${DOCKERPILOT_CICD_SRC_DIR:-/var/lib/dockpilot/src}:${DOCKERPILOT_CICD_SRC_DIR:-/var/lib/dockpilot/src}
     # Tudo do .env entra no container (cofre, SSO, OIDC, alertas...).
     env_file:
       - path: .env
@@ -36,9 +39,16 @@ services:
       ALERT_TELEGRAM_CHAT_ID: ${ALERT_TELEGRAM_CHAT_ID:-}
       ALERT_DAILY_HOUR: ${ALERT_DAILY_HOUR:-9}
       ALERT_DISCORD_WEBHOOK: ${ALERT_DISCORD_WEBHOOK:-}
-    mem_limit: 512m
-    memswap_limit: 512m
-    cpus: 0.5
+      # Cofre e CI/CD (vazios = padrões; veja o README)
+      DOCKERPILOT_SECRETS_KEY: ${DOCKERPILOT_SECRETS_KEY:-}
+      DOCKERPILOT_PUBLIC_URL: ${DOCKERPILOT_PUBLIC_URL:-}
+      DOCKERPILOT_CICD_WORKERS: ${DOCKERPILOT_CICD_WORKERS:-2}
+      DOCKERPILOT_CICD_SRC_DIR: ${DOCKERPILOT_CICD_SRC_DIR:-/var/lib/dockpilot/src}
+    # O build roda no daemon, mas git, o cliente do BuildKit e o Trivy (scan de
+    # CVEs) rodam aqui dentro: com 512m o scan de imagens grandes pode estourar.
+    mem_limit: 1g
+    memswap_limit: 1g
+    cpus: 1.0
     networks:
       - dockpanel
 

@@ -88,3 +88,9 @@ func repoKey(raw string) string {
 func sameRepo(a, b string) bool {
 	return repoKey(a) != "" && repoKey(a) == repoKey(b)
 }
+
+// SameRepo reports whether two clone or web URLs name the same repository
+// (https, ssh and scp-like forms compare equal).
+func SameRepo(a, b string) bool {
+	return sameRepo(a, b)
+}

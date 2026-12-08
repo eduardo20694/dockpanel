@@ -64,7 +64,6 @@ func (s *Server) pipelineRoutes() {
 	r.Get("/api/cicd/previews", s.cicdPreviews)
 	r.Delete("/api/cicd/previews/{id}", s.cicdRemovePreview)
 
-	r.Post("/api/cicd/webhook/{repo}", s.pipelineWebhook)
 }
 
 // cicdErr maps CI/CD errors: unknown ids are 404, git and Docker trouble
@@ -552,7 +551,7 @@ func (s *Server) pipelineWebhook(w http.ResponseWriter, r *http.Request) {
 		cicdErr(w, errors.New("corpo grande demais"))
 		return
 	}
-	res, err := s.Pipelines.Webhook(chi.URLParam(r, "repo"), r.Header, body)
+	res, err := s.Pipelines.Webhook(chi.URLParam(r, "id"), r.Header, body)
 	if err != nil {
 		if errors.Is(err, pipelines.ErrNotFound) {
 			// Same answer as a bad signature: do not reveal which ids exist.

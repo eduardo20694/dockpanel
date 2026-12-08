@@ -153,53 +153,67 @@ func inspect(ctx context.Context, cli *client.Client, name string) (swarm.Servic
 }
 
 func Scale(ctx context.Context, cli *client.Client, name string, replicas uint64) error {
-	svc, err := inspect(ctx, cli, name)
-	if err != nil {
-		return err
-	}
-	if svc.Spec.Mode.Replicated == nil {
-		return fmt.Errorf("serviço %s não é replicated", name)
-	}
-	svc.Spec.Mode.Replicated.Replicas = &replicas
-	return update(ctx, cli, svc, types.ServiceUpdateOptions{})
+	return update(ctx, cli, name, types.ServiceUpdateOptions{}, func(svc *swarm.Service) error {
+		if svc.Spec.Mode.Replicated == nil {
+			return fmt.Errorf("serviço %s não é replicated", name)
+		}
+		svc.Spec.Mode.Replicated.Replicas = &replicas
+		return nil
+	})
 }
 
 func UpdateImage(ctx context.Context, cli *client.Client, name, image string) error {
-	svc, err := inspect(ctx, cli, name)
-	if err != nil {
-		return err
-	}
-	if svc.Spec.TaskTemplate.ContainerSpec == nil {
-		return fmt.Errorf("serviço sem container")
-	}
-	svc.Spec.TaskTemplate.ContainerSpec.Image = image
-	svc.Spec.TaskTemplate.ForceUpdate++
-	if svc.Spec.UpdateConfig == nil {
-		svc.Spec.UpdateConfig = &swarm.UpdateConfig{Parallelism: 1, Order: "start-first"}
-	}
-	if svc.Spec.RollbackConfig == nil {
-		svc.Spec.RollbackConfig = &swarm.UpdateConfig{Parallelism: 1, Order: "stop-first"}
-	}
-	return update(ctx, cli, svc, types.ServiceUpdateOptions{QueryRegistry: true})
+	return update(ctx, cli, name, types.ServiceUpdateOptions{QueryRegistry: true}, func(svc *swarm.Service) error {
+		if svc.Spec.TaskTemplate.ContainerSpec == nil {
+			return fmt.Errorf("serviço sem container")
+		}
+		svc.Spec.TaskTemplate.ContainerSpec.Image = image
+		svc.Spec.TaskTemplate.ForceUpdate++
+		if svc.Spec.UpdateConfig == nil {
+			svc.Spec.UpdateConfig = &swarm.UpdateConfig{Parallelism: 1, Order: "start-first"}
+		}
+		if svc.Spec.RollbackConfig == nil {
+			svc.Spec.RollbackConfig = &swarm.UpdateConfig{Parallelism: 1, Order: "stop-first"}
+		}
+		return nil
+	})
 }
 
 func Rollback(ctx context.Context, cli *client.Client, name string) error {
-	svc, err := inspect(ctx, cli, name)
-	if err != nil {
-		return err
-	}
-	return update(ctx, cli, svc, types.ServiceUpdateOptions{Rollback: "previous"})
+	return update(ctx, cli, name, types.ServiceUpdateOptions{Rollback: "previous"}, func(*swarm.Service) error { return nil })
 }
 
-func update(ctx context.Context, cli *client.Client, svc swarm.Service, opt types.ServiceUpdateOptions) error {
-	resp, err := cli.ServiceUpdate(ctx, svc.ID, svc.Version, svc.Spec, opt)
-	if err != nil {
-		return err
+// update reads the service, applies change and sends it with the version it
+// read. The manager bumps that version on its own while a rollout moves, so
+// "update out of sequence" means the read went stale: read again and retry.
+func update(ctx context.Context, cli *client.Client, name string, opt types.ServiceUpdateOptions, change func(*swarm.Service) error) error {
+	var err error
+	for attempt := 1; attempt <= 5; attempt++ {
+		var svc swarm.Service
+		if svc, err = inspect(ctx, cli, name); err != nil {
+			return err
+		}
+		if err = change(&svc); err != nil {
+			return err
+		}
+		var resp swarm.ServiceUpdateResponse
+		resp, err = cli.ServiceUpdate(ctx, svc.ID, svc.Version, svc.Spec, opt)
+		if err == nil {
+			if len(resp.Warnings) > 0 {
+				return fmt.Errorf("%s", strings.Join(resp.Warnings, "; "))
+			}
+			return nil
+		}
+		if !strings.Contains(err.Error(), "update out of sequence") {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Duration(attempt) * 150 * time.Millisecond):
+		}
 	}
-	if len(resp.Warnings) > 0 {
-		return fmt.Errorf("%s", strings.Join(resp.Warnings, "; "))
-	}
-	return nil
+	return err
 }
 
 func Tasks(ctx context.Context, cli *client.Client, name string) ([]TaskView, error) {
@@ -220,18 +234,26 @@ func Tasks(ctx context.Context, cli *client.Client, name string) ([]TaskView, er
 	return out, nil
 }
 
+// maxServiceLogBytes bounds what one service-logs call reads into memory.
+const maxServiceLogBytes = 4 << 20
+
 func Logs(ctx context.Context, cli *client.Client, name, tail string) (string, error) {
-	if tail == "" {
-		tail = "100"
+	n, err := strconv.Atoi(strings.TrimSpace(tail))
+	if err != nil || n <= 0 {
+		n = 100
 	}
-	rc, err := cli.ServiceLogs(ctx, name, container.LogsOptions{ShowStdout: true, ShowStderr: true, Tail: tail, Timestamps: true})
+	if n > 5000 {
+		n = 5000
+	}
+	rc, err := cli.ServiceLogs(ctx, name, container.LogsOptions{ShowStdout: true, ShowStderr: true, Tail: strconv.Itoa(n), Timestamps: true})
 	if err != nil {
 		return "", err
 	}
 	defer rc.Close()
+	limited := io.LimitReader(rc, maxServiceLogBytes)
 	var buf bytes.Buffer
-	if _, err := stdcopy.StdCopy(&buf, &buf, rc); err != nil && err != io.EOF {
-		raw, _ := io.ReadAll(rc)
+	if _, err := stdcopy.StdCopy(&buf, &buf, limited); err != nil && err != io.EOF {
+		raw, _ := io.ReadAll(limited)
 		if buf.Len() == 0 && len(raw) > 0 {
 			return string(raw), nil
 		}
@@ -350,7 +372,7 @@ func DeployStack(ctx context.Context, cli *client.Client, dockerHost, name strin
 		if err := os.WriteFile(path, compose, 0o644); err != nil {
 			return "", err
 		}
-		cmd := exec.CommandContext(ctx, "docker", "stack", "deploy", "-c", path, name)
+		cmd := exec.CommandContext(ctx, "docker", "stack", "deploy", "-c", path, "--", name)
 		if dockerHost != "" {
 			cmd.Env = append(os.Environ(), "DOCKER_HOST="+dockerHost)
 		}
@@ -439,7 +461,7 @@ func RemoveStack(ctx context.Context, cli *client.Client, dockerHost, name strin
 		return fmt.Errorf("nome de stack inválido: use letras, números, - e _")
 	}
 	if _, err := exec.LookPath("docker"); err == nil {
-		cmd := exec.CommandContext(ctx, "docker", "stack", "rm", name)
+		cmd := exec.CommandContext(ctx, "docker", "stack", "rm", "--", name)
 		if dockerHost != "" {
 			cmd.Env = append(os.Environ(), "DOCKER_HOST="+dockerHost)
 		}

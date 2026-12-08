@@ -23,12 +23,11 @@ func Parse(image string) Ref {
 		tag = rest[i+1:]
 		rest = rest[:i]
 	}
-	if strings.Contains(rest, ".") || strings.Contains(rest, ":") || rest == "localhost" || strings.HasPrefix(rest, "localhost/") {
-		parts := strings.SplitN(rest, "/", 2)
-		if len(parts) == 2 {
-			host = parts[0]
-			rest = parts[1]
-		}
+	// Only the first path component can be a registry host.
+	if parts := strings.SplitN(rest, "/", 2); len(parts) == 2 &&
+		(strings.ContainsAny(parts[0], ".:") || parts[0] == "localhost") {
+		host = parts[0]
+		rest = parts[1]
 	}
 	if host == "docker.io" && !strings.Contains(rest, "/") {
 		rest = "library/" + rest

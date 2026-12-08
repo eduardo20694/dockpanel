@@ -1,7 +1,7 @@
 import {
   IconActivity, IconAlert, IconArrowUp, IconBell, IconBox, IconBuilding, IconCode, IconDisk, IconFingerprint,
   IconFolder, IconGitBranch, IconGrid, IconImage, IconKey, IconLayers, IconLock, IconLogs, IconMegaphone,
-  IconNetwork, IconClock, IconRepo, IconReport, IconRocket, IconSatellite, IconShield, IconSwarm, IconSync, IconKube,
+  IconNetwork, IconClock, IconRepo, IconReport, IconRocket, IconSatellite, IconShield, IconSwarm, IconSync, IconKube, IconHistory, IconCompose,
   IconTelescope, IconTemplate, IconTrash, IconZap, type Icon,
 } from '../components/icons'
 
@@ -38,9 +38,11 @@ export const navGroups: NavGroup[] = [
     id: 'delivery',
     label: 'Entrega',
     items: [
-      { to: '/cicd', label: 'CI/CD', icon: IconGitBranch },
+      { to: '/apps', label: 'Apps', icon: IconRocket },
+      { to: '/deploys', label: 'Deploys', icon: IconHistory },
+      { to: '/cicd', label: 'Pipelines', icon: IconGitBranch },
       { to: '/git', label: 'Repositórios', icon: IconRepo },
-      { to: '/deploy', label: 'Deploy', icon: IconRocket },
+      { to: '/deploy', label: 'Compose', icon: IconCompose },
       { to: '/stacks', label: 'Stacks', icon: IconLayers },
       { to: '/swarm', label: 'Swarm', icon: IconSwarm, swarm: true },
       { to: '/kubernetes', label: 'Kubernetes', icon: IconKube, kube: true },
@@ -88,6 +90,8 @@ export const navGroups: NavGroup[] = [
 
 export function isActivePath(to: string, path: string) {
   if (to === '/') return path === '/'
+  // A delivery opens at /runs/:id; it belongs to the Deploys list.
+  if (to === '/deploys' && path.startsWith('/runs/')) return true
   return path === to || path.startsWith(to + '/')
 }
 

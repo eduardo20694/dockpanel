@@ -88,7 +88,7 @@ export default function CIRunPage() {
     <PageShell>
       <PageInner wide>
         <div className="mb-4 text-xs text-text-faint">
-          <Link to="/cicd" className="hover:text-text">CI/CD</Link>
+          <Link to="/cicd" className="hover:text-text">Pipelines</Link>
           <span className="mx-1.5">/</span>
           <Link to={`/cicd/pipelines/${run.pipelineId}`} className="hover:text-text">{run.pipelineName}</Link>
           <span className="mx-1.5">/</span>

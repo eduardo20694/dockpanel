@@ -137,7 +137,7 @@ export default function Dashboard() {
             </Section>
 
             {ci && (
-              <Section title="Entregas" action={<Link to="/cicd" className="text-xs font-semibold text-text-faint hover:text-text">Abrir CI/CD</Link>}>
+              <Section title="Entregas" action={<Link to="/cicd" className="text-xs font-semibold text-text-faint hover:text-text">Abrir pipelines</Link>}>
                 <Card className="overflow-hidden">
                   <div className="grid grid-cols-3 divide-x divide-border-subtle border-b border-border-subtle">
                     <MiniStat label="Execuções 24h" value={ci.runs24h} />

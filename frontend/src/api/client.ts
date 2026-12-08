@@ -16,7 +16,7 @@ function hostHeaders(): Record<string, string> {
   return h
 }
 
-async function request<T>(path: string, opts: RequestInit = {}): Promise<T> {
+export async function request<T>(path: string, opts: RequestInit = {}): Promise<T> {
   const res = await fetch(`${BASE}${path}`, {
     credentials: 'include',
     headers: { 'Content-Type': 'application/json', ...hostHeaders(), ...(opts.headers as object) },
@@ -42,7 +42,7 @@ function isAllHosts() {
 
 export const api = {
   auth: {
-    config: () => request<{ enabled: boolean }>('/auth/config'),
+    config: () => request<{ enabled: boolean; open?: boolean }>('/auth/config'),
     sso: () => request<{ enabled: boolean; issuer?: string; clientId?: string; mode?: string }>('/auth/sso'),
     me: () => request<{ user: AuthUser | null }>('/auth/me'),
     login: (email: string, password: string) =>
@@ -262,7 +262,7 @@ export const api = {
       request<{ dir: string; result?: { ok?: boolean } }>(`/templates/${id}/deploy`, { method: 'POST', body: JSON.stringify(body) }),
   },
   identity: {
-    status: () => request<{ providers: { id: string; name: string }[]; ldap: boolean; mfa: string[] }>('/auth/identity'),
+    status: () => request<{ providers: { id: string; name: string }[]; ldap: boolean; ldapConfigured?: boolean; mfa: string[]; sso?: { enabled: boolean; mode?: string } }>('/auth/identity'),
   },
   agents: {
     list: () => request<{ agents: { id: string; name: string; online: boolean; revoked: boolean }[] }>('/agents'),

@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -12,11 +13,15 @@ import (
 )
 
 func TestLiveEngineAndUnreachable(t *testing.T) {
-	cli, err := client.NewClientWithOpts(client.WithHost("unix:///tmp/dockpilot-ausente.sock"), client.WithAPIVersionNegotiation())
+	missing := "unix:///tmp/dockpilot-ausente.sock"
+	if runtime.GOOS == "windows" {
+		missing = "npipe:////./pipe/dockpilot-ausente"
+	}
+	cli, err := client.NewClientWithOpts(client.WithHost(missing), client.WithAPIVersionNegotiation())
 	if err != nil {
 		t.Fatal(err)
 	}
-	facts := ProbeEngine(context.Background(), cli, "unix:///tmp/dockpilot-ausente.sock")
+	facts := ProbeEngine(context.Background(), cli, missing)
 	got := Classify("", facts)
 	if got.Status != "offline" || !strings.Contains(got.Detail, "Falha de conexão") {
 		t.Fatalf("%+v facts=%+v", got, facts)

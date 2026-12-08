@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"dockerpilot/internal/audit"
+	"dockerpilot/internal/secrets"
 )
 
 type Link struct {
@@ -102,7 +103,7 @@ func Open(dir string) (*Store, error) {
 	if dir == "" {
 		dir = "data"
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
 	s := &Store{path: filepath.Join(dir, "gitops.json"), root: dir}
@@ -134,6 +135,55 @@ func (s *Store) Status() Status {
 	return s.publicLocked()
 }
 
+// OrgOf returns the organization that linked stack ("default" when unknown).
+func (s *Store) OrgOf(stack string) string {
+	if s == nil {
+		return "default"
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if l := s.doc.Stacks[stack]; l != nil && l.OrgID != "" {
+		return l.OrgID
+	}
+	return "default"
+}
+
+// StatusFor is Status limited to one organization's stacks and their history.
+// Without withDiffs the compose diffs are left out (read-only roles).
+func (s *Store) StatusFor(orgID string, withDiffs bool) Status {
+	st := s.Status()
+	if orgID == "" {
+		orgID = "default"
+	}
+	mine := map[string]bool{}
+	stacks := []StackPublic{}
+	for _, sp := range st.Stacks {
+		if sp.OrgID == "" {
+			sp.OrgID = "default"
+		}
+		if sp.OrgID != orgID {
+			continue
+		}
+		mine[sp.Stack] = true
+		if !withDiffs {
+			sp.PendingDiff = ""
+		}
+		stacks = append(stacks, sp)
+	}
+	history := []Event{}
+	for _, ev := range st.History {
+		if !mine[ev.Stack] {
+			continue
+		}
+		if !withDiffs {
+			ev.Diff = ""
+		}
+		history = append(history, ev)
+	}
+	st.Stacks, st.History = stacks, history
+	return st
+}
+
 func (s *Store) publicLocked() Status {
 	st := Status{
 		Enabled: s.doc.Enabled, PollSeconds: s.doc.PollSeconds,
@@ -142,7 +192,7 @@ func (s *Store) publicLocked() Status {
 	}
 	for _, l := range s.doc.Stacks {
 		st.Stacks = append(st.Stacks, StackPublic{
-			Stack: l.Stack, OrgID: l.OrgID, Enabled: l.Enabled, RepoURL: l.RepoURL,
+			Stack: l.Stack, OrgID: l.OrgID, Enabled: l.Enabled, RepoURL: PublicURL(l.RepoURL),
 			Branch: l.Branch, ComposePath: l.ComposePath, CredentialSet: l.Credential != "",
 			Mode: l.Mode, Commit: l.Commit, Pending: l.Pending != nil,
 			PendingDiff: pendingDiff(l),
@@ -158,7 +208,7 @@ func pendingDiff(l *Link) string {
 	if l.Pending == nil {
 		return ""
 	}
-	return l.Pending.Diff
+	return secrets.Redact(l.Pending.Diff)
 }
 
 type GlobalInput struct {
@@ -207,9 +257,31 @@ func (s *Store) Upsert(in LinkInput) error {
 	if in.Stack == "" {
 		return errors.New("stack obrigatória")
 	}
+	if err := ValidStack(in.Stack); err != nil {
+		return err
+	}
+	if in.RepoURL != "" {
+		if err := ValidateRepoURL(in.RepoURL); err != nil {
+			return err
+		}
+	}
+	if in.Branch != "" {
+		if err := ValidateBranch(in.Branch); err != nil {
+			return err
+		}
+	}
+	if in.ComposePath != "" {
+		if err := ValidateComposePath(in.ComposePath); err != nil {
+			return err
+		}
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	cur := s.doc.Stacks[in.Stack]
+	if cur != nil && in.OrgID != "" && cur.OrgID != "" && cur.OrgID != in.OrgID {
+		// Another organization linked this stack; it cannot be taken over.
+		return errors.New("stack vinculada por outra organização")
+	}
 	if cur == nil {
 		cur = &Link{Stack: in.Stack, OrgID: "default", Enabled: true, Branch: "main", ComposePath: "docker-compose.yml", Mode: "approval"}
 	}

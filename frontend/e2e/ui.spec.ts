@@ -336,6 +336,38 @@ async function mockApi(page: Page, opts?: { anonymous?: boolean }) {
       }
       return json({})
     }
+    // CI/CD
+    const now = new Date().toISOString()
+    const run = {
+      id: 'run_00000000000000a1', appId: 'app_00000000000000a1', app: 'web', orgId: 'default', number: 7, trigger: 'webhook', actor: 'push:ana',
+      branch: 'main', commit: 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678', message: 'feat: checkout novo', status: 'success', url: 'https://web.acme.dev',
+      steps: [
+        { name: 'checkout', status: 'success', startedAt: now, endedAt: now },
+        { name: 'build', status: 'success', startedAt: now, endedAt: now },
+        { name: 'deploy', status: 'success', startedAt: now, endedAt: now },
+        { name: 'healthcheck', status: 'success', startedAt: now, endedAt: now },
+      ],
+      createdAt: now, startedAt: now, endedAt: now,
+    }
+    const app = {
+      id: 'app_00000000000000a1', orgId: 'default', name: 'web', hostId: 'prod', repo: { url: 'https://github.com/acme/web.git', branch: 'main' },
+      build: { type: 'auto' }, deploy: { port: 3000, domains: ['web.acme.dev'], healthPath: '/health' }, preview: { enabled: true, domain: 'preview.acme.dev' },
+      env: { NODE_ENV: 'production' }, autoDeploy: true, createdAt: now, updatedAt: now, nextRun: 8,
+      current: { runId: run.id, number: 7, commit: run.commit, url: 'https://web.acme.dev', branch: 'main', at: now },
+      previews: { '12': { runId: 'run_00000000000000b2', number: 6, commit: run.commit, url: 'https://pr-12.preview.acme.dev', branch: 'feat/x', title: 'Checkout', at: now } },
+      hasCredential: true, hasWebhookSecret: true, hasDeployToken: false, lastRun: run,
+    }
+    if (p === '/api/apps' && method === 'GET') return json({ apps: [app] })
+    if (p === '/api/apps/detect') return json({ plan: { kind: 'node', buildType: 'auto', port: 3000, notes: ['Node 22 com npm ci'] } })
+    if (p === '/api/edge') return json({ proxies: [{ hostId: 'prod', settings: { installed: true, https: true, email: 'ops@acme.dev' }, state: 'running', image: 'traefik:v3.6' }] })
+    if (p === `/api/apps/${app.id}`) return json({ app, proxy: { installed: true, https: true } })
+    if (p === `/api/apps/${app.id}/runs` || p === '/api/runs') return json({ runs: [run] })
+    if (p === `/api/apps/${app.id}/containers`) return json({ containers: [{ name: 'dp-web-7', state: 'running', status: 'Up 2 hours (healthy)', image: 'dockpilot/web:7-a1b2c3d', slot: 'main', release: 7 }] })
+    if (p === `/api/runs/${run.id}`) return json({ run, active: false })
+    if (p === `/api/runs/${run.id}/stream`) {
+      const body = `event: run\ndata: ${JSON.stringify(run)}\n\nevent: log\ndata: ${JSON.stringify('▶ Build\n#1 [internal] load build definition\n✔ Build (41s)\n▶ Deploy\n✔ Deploy (3s)\n')}\n\nevent: done\ndata: {"status":"success"}\n\n`
+      return route.fulfill({ status: 200, contentType: 'text/event-stream', body })
+    }
     return json({})
   })
 }
@@ -353,6 +385,11 @@ async function useTheme(page: Page, theme: 'light' | 'dark') {
 
 const tour: [string, string, string][] = [
   ['/', 'Produção', 'dashboard'],
+  ['/apps', 'Apps', 'apps'],
+  ['/apps/new', 'Nova app', 'app-new'],
+  ['/apps/app_00000000000000a1', 'web', 'app-detail'],
+  ['/apps/app_00000000000000a1?run=run_00000000000000a1', 'web', 'app-run'],
+  ['/deploys', 'Deploys', 'deploys'],
   ['/broke', 'Algo quebrou', 'broke'],
   ['/problems', 'Erros & diagnóstico', 'problems'],
   ['/stacks', 'Stacks', 'stacks'],
@@ -368,7 +405,7 @@ const tour: [string, string, string][] = [
   ['/volumes', 'Volumes', 'volumes'],
   ['/networks', 'Redes', 'networks'],
   ['/cleanup', 'Limpeza', 'cleanup'],
-  ['/deploy', 'Deploy', 'deploy'],
+  ['/deploy', 'Compose', 'deploy'],
   ['/settings', 'Organização', 'settings'],
   ['/chaves', 'Chaves de API', 'api-keys'],
   ['/gitops', 'GitOps', 'gitops'],
@@ -383,7 +420,7 @@ const tour: [string, string, string][] = [
   ['/notificacoes', 'Notificações', 'notify'],
   ['/editor', 'Editor', 'editor'],
   ['/arquivos', 'Arquivos', 'files'],
-  ['/cicd', 'CI/CD', 'cicd'],
+  ['/cicd', 'Pipelines', 'cicd'],
   ['/cicd/runs/run_1', 'loja-web #12', 'cicd-run'],
   ['/cicd/metrics', 'Métricas DORA', 'cicd-metrics'],
   ['/cicd/runs/run_x', 'loja-web #10', 'cicd-diagnosis'],
@@ -432,7 +469,7 @@ test('telas principais nos dois temas', async ({ page }) => {
     const hostFor: Record<string, string> = { '/swarm': 'swarm', '/kubernetes': 'kind' }
     if (hostFor[href]) await page.evaluate((id) => localStorage.setItem('dockerpilot-host', id), hostFor[href])
     await page.goto(href)
-    await expect(page.getByRole('heading', { name: heading })).toBeVisible()
+    await expect(page.getByRole('heading', { name: heading }).first()).toBeVisible()
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
     await shot(page, file)
   }
@@ -556,7 +593,7 @@ test('telas principais nos dois temas', async ({ page }) => {
     const hostFor: Record<string, string> = { '/swarm': 'swarm', '/kubernetes': 'kind' }
     if (hostFor[href]) await page.evaluate((id) => localStorage.setItem('dockerpilot-host', id), hostFor[href])
     await page.goto(href)
-    await expect(page.getByRole('heading', { name: heading })).toBeVisible()
+    await expect(page.getByRole('heading', { name: heading }).first()).toBeVisible()
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
     await shot(page, `${file}-dia`)
   }

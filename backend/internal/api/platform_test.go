@@ -26,6 +26,7 @@ func TestPlatformHTTP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = keys.Close() })
 	sec, err := secrets.Open(dir)
 	if err != nil {
 		t.Fatal(err)

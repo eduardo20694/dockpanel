@@ -101,7 +101,21 @@ func (s *Server) listVolumes(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	hideVolumeOptions(r, list.Volumes)
 	writeJSON(w, list.Volumes)
+}
+
+// hideVolumeOptions drops driver options (NFS/CIFS mounts carry passwords
+// there) for roles below operator.
+func hideVolumeOptions(r *http.Request, vols []*volume.Volume) {
+	if !belowOperator(r) {
+		return
+	}
+	for _, v := range vols {
+		if v != nil {
+			v.Options = nil
+		}
+	}
 }
 
 // backupVolume writes the volume of the selected host to the backup directory.
@@ -216,5 +230,6 @@ func (s *Server) dfUsage(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	hideVolumeOptions(r, du.Volumes)
 	writeJSON(w, du)
 }

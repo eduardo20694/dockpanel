@@ -42,6 +42,9 @@ func (c *Cluster) ApplyYAML(ctx context.Context, raw []byte, defaultNS string) (
 		if err != nil {
 			return applied, fmt.Errorf("yaml: %w", err)
 		}
+		if err := checkWorkload(obj); err != nil {
+			return applied, err
+		}
 		name, err := c.applyObject(ctx, obj, defaultNS)
 		if err != nil {
 			return applied, err

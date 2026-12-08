@@ -1,6 +1,7 @@
 package api
 
 import (
+	"dockerpilot/internal/deploy"
 	"net/http"
 
 	"dockerpilot/internal/diagnostics"
@@ -87,6 +88,10 @@ func (s *Server) composeDrift(w http.ResponseWriter, r *http.Request) {
 	path := r.URL.Query().Get("path")
 	if path == "" {
 		http.Error(w, "informe ?path=pasta/do/compose", http.StatusBadRequest)
+		return
+	}
+	if path, err = deploy.CheckProjectPath(path); err != nil {
+		writeBadRequest(w, err)
 		return
 	}
 	report, err := drift.Check(r.Context(), dc.CLI, path)

@@ -200,7 +200,16 @@ func RunCompose(ctx context.Context, req ComposeRequest) (*ComposeResult, error)
 			return nil, fmt.Errorf("arquivo de segredo inválido")
 		}
 		dest := filepath.Join(path, rel)
-		if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Dir(dest), 0o700); err != nil {
+			return nil, err
+		}
+		// A checked-out repo could plant a link here to make us write elsewhere.
+		for d := filepath.Dir(dest); within(d, path) && d != path; d = filepath.Dir(d) {
+			if err := rejectSymlink(d); err != nil {
+				return nil, err
+			}
+		}
+		if err := rejectSymlink(dest); err != nil {
 			return nil, err
 		}
 		if err := os.WriteFile(dest, content, 0o600); err != nil {
@@ -213,7 +222,11 @@ func RunCompose(ctx context.Context, req ComposeRequest) (*ComposeResult, error)
 	if req.DockerHost != "" {
 		env = append(env, "DOCKER_HOST="+req.DockerHost)
 	}
-	env = append(env, req.ExtraEnv...)
+	for _, kv := range req.ExtraEnv {
+		if envx.SafeEnvName(strings.SplitN(kv, "=", 2)[0]) {
+			env = append(env, kv)
+		}
+	}
 	cmd.Env = env
 
 	var out bytes.Buffer

@@ -76,7 +76,7 @@ export default function CICD() {
         <PageHeader
           large
           eyebrow="Entrega contínua"
-          title="CI/CD"
+          title="Pipelines"
           description="Do push ao deploy: testes em contêiner, build da imagem e deploy em Docker ou Swarm, com health check e rollback automático."
           badge={
             active > 0 || live ? (
@@ -121,7 +121,7 @@ export default function CICD() {
           </Section>
         )}
 
-        <Section title="Pipelines" action={<span className="text-xs text-text-faint">{pipes.length} no total · {ov.repos} repositório(s)</span>}>
+        <Section title="Suas pipelines" action={<span className="text-xs text-text-faint">{pipes.length} no total · {ov.repos} repositório(s)</span>}>
           {loaded && pipes.length === 0 ? (
             <EmptyState
               title="Nenhum pipeline ainda"

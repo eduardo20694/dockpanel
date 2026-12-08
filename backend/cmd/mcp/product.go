@@ -16,6 +16,7 @@ import (
 	"dockerpilot/internal/kube"
 	"dockerpilot/internal/org"
 	"dockerpilot/internal/proxy"
+	"dockerpilot/internal/rbac"
 	"dockerpilot/internal/resolved"
 	"dockerpilot/internal/triage"
 
@@ -53,9 +54,10 @@ Ordem sugerida:
 5. Escritas (container_action, create_stack, update_stack, rollback_stack, docker_proxy POST) respeitam DOCKERPILOT_READONLY e devem ser confirmadas pelo operador.
 6. Ambientes suportados: Docker standalone, Docker Swarm e Kubernetes (k8s_* e kubernetes_proxy, que só funciona com DOCKERPILOT_K8S_API; sem isso, diga em vez de improvisar kubectl). Num Swarm, swarm_cluster mostra todos os nodes; cada node com o agente do Dockpilot vira um ambiente (host_id node-<hostname>) para containers, logs e métricas daquele node.
 7. list_audit mostra quem mudou o quê. create_user / create_team exigem papel de admin na API; aqui o processo MCP usa o diretório local.
-8. CI/CD com git: git_repos / git_refs / git_commits / git_file / git_compare para ler o código; cicd_pipelines e cicd_run para testar, construir a imagem e fazer o deploy (compose no Docker, stack ou service no Swarm) com rollback automático; cicd_run_status para acompanhar; cicd_approve, cicd_cancel, cicd_retry e cicd_redeploy (voltar a uma versão). cicd_validate checa um .dockpilot.yml; cicd_suggest_pipeline escreve a pipeline a partir do que há no repositório. Com previews ligado, cada pull request ganha um ambiente próprio: cicd_previews lista os links e cicd_preview_remove derruba um.
-   Para DevOps: cicd_wait espera o fim (e já diagnostica se falhar); cicd_diagnose explica uma falha (passo, linhas de erro, causa, flaky, commits desde o último verde); cicd_logs lê o log por passo com grep; cicd_environments mostra o que está no ar em cada alvo e cicd_rollback volta para a versão boa anterior; cicd_metrics dá as 4 métricas DORA, passos lentos e testes flaky; cicd_schedules / cicd_schedule_save / cicd_schedule_delete agendam pipelines por cron; cicd_run aceita vars.
+8. Apps (CI/CD do push ao ar, o caminho mais curto): list_apps e app_status mostram cada app (repo → build → deploy) e a release no ar; list_runs e run_logs explicam um deploy que falhou; deploy_app, rollback_app, promote_app, apply_config e cancel_run pedem a ação ao painel, que precisa estar rodando com o mesmo DATA_DIR. Rollback sem run volta para a release anterior. promote_app publica na app de destino a mesma imagem de uma release da origem (staging → produção); apply_config sobe a mesma versão com a configuração nova, depois de mudar variáveis ou domínios.
 9. gitops_*, secrets_*, image_updates, list_templates, create_guest_access e render_report cobrem repo, cofre, imagem, acesso temporário e relatório. container_exec grava o comando. Chave com escopo precisa de host_id e stack.
+10. Pipelines (CI/CD com YAML de passos, para quem quer controle fino): git_repos / git_refs / git_commits / git_file / git_compare para ler o código; cicd_pipelines e cicd_run para testar, construir a imagem e fazer o deploy (compose no Docker, stack ou service no Swarm) com rollback automático; cicd_run_status para acompanhar; cicd_approve, cicd_cancel, cicd_retry e cicd_redeploy (voltar a uma versão). cicd_validate checa um .dockpilot.yml; cicd_suggest_pipeline escreve a pipeline a partir do que há no repositório. Com previews ligado, cada pull request ganha um ambiente próprio: cicd_previews lista os links e cicd_preview_remove derruba um.
+   Para DevOps: cicd_wait espera o fim (e já diagnostica se falhar); cicd_diagnose explica uma falha (passo, linhas de erro, causa, flaky, commits desde o último verde); cicd_logs lê o log por passo com grep; cicd_environments mostra o que está no ar em cada alvo e cicd_rollback volta para a versão boa anterior; cicd_metrics dá as 4 métricas DORA, passos lentos e testes flaky; cicd_schedules / cicd_schedule_save / cicd_schedule_delete agendam pipelines por cron; cicd_run aceita vars.
 `)), nil
 	})
 }
@@ -185,7 +187,7 @@ func registerUsersAndTeams(s *server.MCPServer, orgs *org.Store) {
 		if orgs == nil {
 			return mcp.NewToolResultError("diretório indisponível"), nil
 		}
-		raw, _ := json.MarshalIndent(orgs.Users(""), "", "  ")
+		raw, _ := json.MarshalIndent(orgs.Users(orgScope(ctx)), "", "  ")
 		return mcp.NewToolResultText(string(raw)), nil
 	})
 
@@ -216,7 +218,14 @@ func registerUsersAndTeams(s *server.MCPServer, orgs *org.Store) {
 		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
-		u, err := orgs.CreateUser(email, req.GetString("name", ""), pass, role, req.GetString("org_id", "default"))
+		orgID, err := targetOrg(ctx, req.GetString("org_id", ""))
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
+		if !rbac.CanGrant(principalRole(ctx), role) {
+			return mcp.NewToolResultError("o usuário não pode ter papel acima do da sua chave"), nil
+		}
+		u, err := orgs.CreateUser(email, req.GetString("name", ""), pass, role, orgID)
 		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
@@ -231,7 +240,15 @@ func registerUsersAndTeams(s *server.MCPServer, orgs *org.Store) {
 		if orgs == nil {
 			return mcp.NewToolResultError("diretório indisponível"), nil
 		}
-		payload := map[string]any{"teams": orgs.Teams(""), "memberships": orgs.Memberships("")}
+		teams := orgs.Teams(orgScope(ctx))
+		var members []org.Membership
+		for _, t := range teams {
+			members = append(members, orgs.Memberships(t.ID)...)
+		}
+		if members == nil {
+			members = []org.Membership{}
+		}
+		payload := map[string]any{"teams": teams, "memberships": members}
 		raw, _ := json.MarshalIndent(payload, "", "  ")
 		return mcp.NewToolResultText(string(raw)), nil
 	})
@@ -252,7 +269,11 @@ func registerUsersAndTeams(s *server.MCPServer, orgs *org.Store) {
 		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
-		t, err := orgs.CreateTeam(req.GetString("org_id", "default"), name)
+		orgID, err := targetOrg(ctx, req.GetString("org_id", ""))
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
+		t, err := orgs.CreateTeam(orgID, name)
 		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
@@ -280,6 +301,13 @@ func registerUsersAndTeams(s *server.MCPServer, orgs *org.Store) {
 		userID, err := req.RequireString("user_id")
 		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
+		}
+		if scope := orgScope(ctx); scope != "" {
+			team, okTeam := orgs.Team(teamID)
+			user, okUser := orgs.User(userID)
+			if !okTeam || !okUser || team.OrgID != scope || user.OrgID != scope {
+				return mcp.NewToolResultError("time ou usuário não encontrado nesta organização"), nil
+			}
 		}
 		m, err := orgs.AddMember(teamID, userID, req.GetString("role", "operator"))
 		if err != nil {
@@ -333,12 +361,15 @@ func registerStackWrite(s *server.MCPServer) {
 		if path == "" {
 			path = deploy.DefaultComposePath()
 		}
+		if path, err = deploy.CheckProjectPath(path); err != nil || path == "" {
+			return mcp.NewToolResultError(deploy.ErrPathOutsideRoots.Error()), nil
+		}
 		written, err := deploy.WriteComposeFile(path, rev.Compose)
 		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
 		_ = triage.SaveShip(envx.DataDir(), triage.ShipRecord{
-			Tag: rev.Tag, Project: rev.Project, HostID: "default", Action: "rollback", Actor: "mcp",
+			Tag: rev.Tag, Project: rev.Project, HostID: "default", Action: "rollback", Actor: actorOf(ctx),
 		})
 		msg := fmt.Sprintf("compose restaurado em %s (revisão %s, tag %s)", written, rev.ID, rev.Tag)
 		if req.GetString("apply", "") == "true" {
@@ -364,9 +395,15 @@ func stackWrite(ctx context.Context, req mcp.CallToolRequest, action string) (*m
 	if err != nil {
 		return mcp.NewToolResultError(err.Error()), nil
 	}
-	path := req.GetString("project_path", deploy.DefaultComposePath())
+	if err := deploy.ValidName(project); err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	path, err := deploy.CheckProjectPath(req.GetString("project_path", deploy.DefaultComposePath()))
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
 	rev, err := deploy.SaveRevision(envx.DataDir(), deploy.Revision{
-		Project: project, Path: path, Compose: compose, Actor: "mcp", Action: action,
+		Project: project, Path: path, Compose: compose, Actor: actorOf(ctx), Action: action,
 	})
 	if err != nil {
 		return mcp.NewToolResultError(err.Error()), nil
@@ -381,7 +418,7 @@ func stackWrite(ctx context.Context, req mcp.CallToolRequest, action string) (*m
 	_, tag := deploy.FirstImageTag(compose)
 	prev, _ := triage.LoadShipFromHost(envx.DataDir(), "default")
 	_ = triage.SaveShip(envx.DataDir(), triage.ShipRecord{
-		Tag: tag, PreviousTag: prev.Tag, Project: project, HostID: "default", Action: action, Actor: "mcp",
+		Tag: tag, PreviousTag: prev.Tag, Project: project, HostID: "default", Action: action, Actor: actorOf(ctx),
 	})
 	msg := fmt.Sprintf("revisão %s gravada (%s), arquivo %s, tag %s", rev.ID, action, written, tag)
 	if req.GetString("apply", "") == "true" {
@@ -467,9 +504,24 @@ func registerAuditTool(s *server.MCPServer, aud *audit.Log) {
 		if aud == nil {
 			return mcp.NewToolResultText("[]"), nil
 		}
-		events, err := aud.List(50)
+		all, err := aud.List(500)
 		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
+		}
+		// A key sees its own organization only; stdio sees everything.
+		org := orgScope(ctx)
+		events := make([]audit.Event, 0, 50)
+		for _, ev := range all {
+			evOrg := ev.OrgID
+			if evOrg == "" {
+				evOrg = "default"
+			}
+			if org == "" || evOrg == org {
+				events = append(events, ev)
+			}
+		}
+		if len(events) > 50 {
+			events = events[len(events)-50:]
 		}
 		raw, _ := json.MarshalIndent(events, "", "  ")
 		return mcp.NewToolResultText(string(raw)), nil

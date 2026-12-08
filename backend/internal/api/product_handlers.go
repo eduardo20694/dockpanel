@@ -9,13 +9,16 @@ import (
 	"strings"
 	"time"
 
+	"dockerpilot/internal/audit"
 	"dockerpilot/internal/auth"
 	"dockerpilot/internal/cost"
 	"dockerpilot/internal/deploy"
 	"dockerpilot/internal/envx"
 	"dockerpilot/internal/org"
 	"dockerpilot/internal/proxy"
+	"dockerpilot/internal/rbac"
 	"dockerpilot/internal/resolved"
+	"dockerpilot/internal/secrets"
 	"dockerpilot/internal/triage"
 
 	"github.com/docker/docker/api/types/container"
@@ -111,15 +114,34 @@ func (s *Server) changeResolved(w http.ResponseWriter, r *http.Request, mark boo
 	writeJSON(w, map[string]any{"ok": true, "resolved": s.Resolved.List(host)})
 }
 
+// sameOrg reports whether an event or record without an organization belongs
+// to orgID: older entries and system events count as the default organization.
+func sameOrg(recordOrg, orgID string) bool {
+	if recordOrg == "" {
+		recordOrg = "default"
+	}
+	return recordOrg == orgID
+}
+
 func (s *Server) listAudit(w http.ResponseWriter, r *http.Request) {
 	if s.Audit == nil {
 		writeJSON(w, map[string]any{"events": []any{}})
 		return
 	}
-	events, err := s.Audit.List(100)
+	all, err := s.Audit.List(500)
 	if err != nil {
 		writeErr(w, err)
 		return
+	}
+	orgID := orgOf(r)
+	events := make([]audit.Event, 0, 100)
+	for _, ev := range all {
+		if sameOrg(ev.OrgID, orgID) {
+			events = append(events, ev)
+		}
+	}
+	if len(events) > 100 {
+		events = events[len(events)-100:]
 	}
 	writeJSON(w, map[string]any{"events": events})
 }
@@ -129,25 +151,53 @@ func (s *Server) listOrgs(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]any{"orgs": []any{}})
 		return
 	}
-	writeJSON(w, map[string]any{"orgs": s.Orgs.Orgs()})
+	orgID := orgOf(r)
+	out := []any{}
+	for _, o := range s.Orgs.Orgs() {
+		if o.ID == orgID {
+			out = append(out, o)
+		}
+	}
+	writeJSON(w, map[string]any{"orgs": out})
 }
 
 func (s *Server) listUsers(w http.ResponseWriter, r *http.Request) {
 	users := []any{}
-	if s.Auth != nil && s.Auth.Enabled {
+	orgID := orgOf(r)
+	if s.Auth != nil && s.Auth.Enabled && orgID == "default" {
 		u := s.Auth.AdminUser()
 		users = append(users, map[string]any{
 			"id": u.ID, "email": u.Email, "name": u.Name, "role": u.Role, "orgId": u.OrgID, "source": "env",
 		})
 	}
 	if s.Orgs != nil {
-		for _, u := range s.Orgs.Users("") {
+		for _, u := range s.Orgs.Users(orgID) {
 			users = append(users, map[string]any{
-				"id": u.ID, "email": u.Email, "name": u.Name, "role": u.Role, "orgId": u.OrgID, "source": "directory",
+				"id": u.ID, "email": u.Email, "name": u.Name, "role": u.Role, "orgId": u.OrgID,
+				"disabled": u.Disabled, "source": "directory",
 			})
 		}
 	}
 	writeJSON(w, map[string]any{"users": users})
+}
+
+// userInOrg loads a directory user and checks it belongs to the caller's organization.
+func (s *Server) userInOrg(r *http.Request, id string) (org.User, bool) {
+	if s.Orgs == nil {
+		return org.User{}, false
+	}
+	u, ok := s.Orgs.User(id)
+	if !ok || !sameOrg(u.OrgID, orgOf(r)) {
+		return org.User{}, false
+	}
+	return u, true
+}
+
+func actorRole(r *http.Request) string {
+	if u := userFromContext(r); u != nil {
+		return u.Role
+	}
+	return ""
 }
 
 func (s *Server) createUser(w http.ResponseWriter, r *http.Request) {
@@ -166,7 +216,16 @@ func (s *Server) createUser(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"error":"json inválido"}`, http.StatusBadRequest)
 		return
 	}
-	u, err := s.Orgs.CreateUser(body.Email, body.Name, body.Password, body.Role, body.OrgID)
+	orgID := orgOf(r)
+	if body.OrgID != "" && body.OrgID != orgID {
+		writeForbidden(w, "só é possível criar usuários na sua organização")
+		return
+	}
+	if !rbac.CanGrant(actorRole(r), body.Role) {
+		writeForbidden(w, "o usuário não pode ter papel acima do seu")
+		return
+	}
+	u, err := s.Orgs.CreateUser(body.Email, body.Name, body.Password, body.Role, orgID)
 	if err != nil {
 		status := http.StatusBadRequest
 		if err == org.ErrExists {
@@ -186,19 +245,63 @@ func (s *Server) updateUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Name string `json:"name"`
-		Role string `json:"role"`
+		Name     string `json:"name"`
+		Role     string `json:"role"`
+		Disabled *bool  `json:"disabled"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		http.Error(w, `{"error":"json inválido"}`, http.StatusBadRequest)
 		return
 	}
-	u, err := s.Orgs.UpdateUser(chi.URLParam(r, "id"), body.Name, body.Role)
+	id := chi.URLParam(r, "id")
+	target, ok := s.userInOrg(r, id)
+	if !ok {
+		writeErr(w, simpleError("usuário não encontrado"))
+		return
+	}
+	actor := actorRole(r)
+	if rbac.Rank(target.Role) > rbac.Rank(actor) && actor != "" {
+		writeForbidden(w, "permissão insuficiente para alterar este usuário")
+		return
+	}
+	if body.Role != "" && !rbac.CanGrant(actor, body.Role) {
+		writeForbidden(w, "o usuário não pode ter papel acima do seu")
+		return
+	}
+	u, err := s.Orgs.UpdateUser(id, body.Name, body.Role)
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
+	if body.Disabled != nil {
+		if u, err = s.Orgs.SetDisabled(id, *body.Disabled); err != nil {
+			writeErr(w, err)
+			return
+		}
+	}
 	writeJSON(w, map[string]any{"user": u})
+}
+
+func (s *Server) deleteUser(w http.ResponseWriter, r *http.Request) {
+	if s.Orgs == nil {
+		writeErr(w, simpleError("diretório de usuários indisponível"))
+		return
+	}
+	id := chi.URLParam(r, "id")
+	target, ok := s.userInOrg(r, id)
+	if !ok {
+		writeErr(w, simpleError("usuário não encontrado"))
+		return
+	}
+	if actor := actorRole(r); actor != "" && rbac.Rank(target.Role) > rbac.Rank(actor) {
+		writeForbidden(w, "permissão insuficiente para remover este usuário")
+		return
+	}
+	if err := s.Orgs.DeleteUser(id); err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, map[string]bool{"ok": true})
 }
 
 func (s *Server) listTeams(w http.ResponseWriter, r *http.Request) {
@@ -206,10 +309,12 @@ func (s *Server) listTeams(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]any{"teams": []any{}, "memberships": []any{}})
 		return
 	}
-	writeJSON(w, map[string]any{
-		"teams":       s.Orgs.Teams(""),
-		"memberships": s.Orgs.Memberships(""),
-	})
+	teams := s.Orgs.Teams(orgOf(r))
+	members := []org.Membership{}
+	for _, t := range teams {
+		members = append(members, s.Orgs.Memberships(t.ID)...)
+	}
+	writeJSON(w, map[string]any{"teams": teams, "memberships": members})
 }
 
 func (s *Server) createTeam(w http.ResponseWriter, r *http.Request) {
@@ -225,7 +330,12 @@ func (s *Server) createTeam(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"error":"json inválido"}`, http.StatusBadRequest)
 		return
 	}
-	t, err := s.Orgs.CreateTeam(body.OrgID, body.Name)
+	orgID := orgOf(r)
+	if body.OrgID != "" && body.OrgID != orgID {
+		writeForbidden(w, "só é possível criar times na sua organização")
+		return
+	}
+	t, err := s.Orgs.CreateTeam(orgID, body.Name)
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -246,7 +356,17 @@ func (s *Server) addTeamMember(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"error":"userId obrigatório"}`, http.StatusBadRequest)
 		return
 	}
-	m, err := s.Orgs.AddMember(chi.URLParam(r, "id"), body.UserID, body.Role)
+	teamID := chi.URLParam(r, "id")
+	team, okTeam := s.Orgs.Team(teamID)
+	if _, okUser := s.userInOrg(r, body.UserID); !okTeam || !okUser || !sameOrg(team.OrgID, orgOf(r)) {
+		writeErr(w, simpleError("time ou usuário não encontrado"))
+		return
+	}
+	if body.Role != "" && !rbac.CanGrant(actorRole(r), body.Role) {
+		writeForbidden(w, "o papel no time não pode ser acima do seu")
+		return
+	}
+	m, err := s.Orgs.AddMember(teamID, body.UserID, body.Role)
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -293,11 +413,18 @@ func (s *Server) listStackRevisions(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	// Hide bulky compose bodies in the list.
+	// Hide bulky compose bodies in the list; roles below operator see none,
+	// since compose files often carry inline credentials.
+	hide := belowOperator(r)
 	for i := range list {
+		if hide {
+			list[i].Compose = ""
+			continue
+		}
 		if len(list[i].Compose) > 240 {
 			list[i].Compose = list[i].Compose[:240] + "…"
 		}
+		list[i].Compose = secrets.Redact(list[i].Compose)
 	}
 	writeJSON(w, map[string]any{"revisions": list})
 }
@@ -317,8 +444,20 @@ func (s *Server) applyStack(w http.ResponseWriter, r *http.Request) {
 	if body.ProjectPath == "" {
 		body.ProjectPath = deploy.DefaultComposePath()
 	}
+	checked, err := deploy.CheckProjectPath(body.ProjectPath)
+	if err != nil {
+		writeBadRequest(w, err)
+		return
+	}
+	body.ProjectPath = checked
 	if body.Project == "" && body.ProjectPath != "" {
 		body.Project = filepath.Base(body.ProjectPath)
+	}
+	if body.Project != "" {
+		if err := deploy.ValidName(body.Project); err != nil {
+			writeBadRequest(w, err)
+			return
+		}
 	}
 	if strings.TrimSpace(body.Compose) == "" {
 		http.Error(w, `{"error":"compose obrigatório"}`, http.StatusBadRequest)
@@ -393,6 +532,13 @@ func (s *Server) rollbackStack(w http.ResponseWriter, r *http.Request) {
 	}
 	if path == "" {
 		path = deploy.DefaultComposePath()
+	}
+	if path, err = deploy.CheckProjectPath(path); err != nil || path == "" {
+		if err == nil {
+			err = deploy.ErrPathOutsideRoots
+		}
+		writeBadRequest(w, err)
+		return
 	}
 	written, err := deploy.WriteComposeFile(path, rev.Compose)
 	if err != nil {

@@ -14,8 +14,11 @@ import (
 )
 
 var upgrader = websocket.Upgrader{
-	CheckOrigin: sameOriginOrAllowed,
+	CheckOrigin: checkWSOrigin,
 }
+
+// maxWSMessage bounds one terminal or stats frame from the browser.
+const maxWSMessage = 64 << 10
 
 type StatFrame struct {
 	ID           string  `json:"id"`
@@ -40,6 +43,7 @@ func (s *Server) wsStats(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
+	conn.SetReadLimit(maxWSMessage)
 	defer conn.Close()
 
 	var restartMu sync.Mutex
@@ -179,6 +183,7 @@ func (s *Server) wsTerminal(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
+	ws.SetReadLimit(maxWSMessage)
 	defer ws.Close()
 
 	ctx := r.Context()

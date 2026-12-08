@@ -12,7 +12,8 @@ func TestValidatePath(t *testing.T) {
 			t.Errorf("%s: %v", p, err)
 		}
 	}
-	bad := []string{"", "containers", "/../etc/passwd", "/x?y=1", "/a#b", `/\x`, "/http://evil"}
+	bad := []string{"", "containers", "/../etc/passwd", "/x?y=1", "/a#b", `/\x`, "/http://evil",
+		"/%2e%2e/etc", "/containers/%2E%2E%2Fsecrets", "/x%3fy=1", "//host/x", "/a\x00b", "/bad%zz"}
 	for _, p := range bad {
 		if err := ValidatePath(p); err == nil {
 			t.Errorf("accepted %q", p)

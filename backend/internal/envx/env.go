@@ -4,6 +4,7 @@ package envx
 
 import (
 	"os"
+	"regexp"
 	"strings"
 )
 
@@ -39,4 +40,42 @@ func ReadOnly() bool {
 	default:
 		return false
 	}
+}
+
+// Bool reads DOCKERPILOT_<suffix> (or DOCKPANEL_<suffix>) as a flag.
+func Bool(suffix string) bool {
+	switch strings.ToLower(Get(suffix)) {
+	case "1", "true", "yes", "on":
+		return true
+	default:
+		return false
+	}
+}
+
+// InsecureNoAuth is the explicit opt-in to run the API without login. Without
+// it the server refuses to start when no admin credentials are configured.
+func InsecureNoAuth() bool {
+	return Bool("INSECURE_NO_AUTH")
+}
+
+var envNameRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`)
+
+// SafeEnvName is false for variables that would change how docker, the
+// dynamic loader or the shell behave instead of reaching the containers.
+func SafeEnvName(name string) bool {
+	if !envNameRE.MatchString(name) {
+		return false
+	}
+	up := strings.ToUpper(name)
+	for _, p := range []string{"LD_", "DOCKER_", "COMPOSE_", "BUILDKIT_", "GIT_", "SSH_", "DYLD_", "DOCKERPILOT_", "DOCKPANEL_"} {
+		if strings.HasPrefix(up, p) {
+			return false
+		}
+	}
+	switch up {
+	case "PATH", "HOME", "SHELL", "IFS", "ENV", "BASH_ENV", "TMPDIR", "GODEBUG", "GOTRACEBACK",
+		"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY":
+		return false
+	}
+	return true
 }

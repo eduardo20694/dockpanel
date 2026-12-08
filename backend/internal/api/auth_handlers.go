@@ -2,83 +2,83 @@ package api
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"strings"
-	"sync"
 	"time"
 
+	"dockerpilot/internal/audit"
 	"dockerpilot/internal/auth"
+	"dockerpilot/internal/envx"
 )
 
+// authConfig tells the UI whether to show the login. "open" is true only when
+// DOCKERPILOT_INSECURE_NO_AUTH=1 runs the panel without login on purpose; with
+// login off and no such flag the API answers 503 and the UI shows the login
+// screen with the setup message.
 func (s *Server) authConfig(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, map[string]bool{"enabled": s.Auth != nil && s.Auth.Enabled})
+	enabled := s.Auth != nil && s.Auth.Enabled
+	writeJSON(w, map[string]bool{"enabled": enabled, "open": !enabled && envx.InsecureNoAuth()})
+}
+
+// secureCookies is true behind TLS. X-Forwarded-Proto only survives
+// realIPMiddleware when it came from a trusted proxy.
+func secureCookies(r *http.Request) bool {
+	return r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" || envx.Bool("COOKIE_SECURE")
 }
 
 func setAuthCookies(w http.ResponseWriter, r *http.Request, access string) {
-	secure := r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https"
 	http.SetCookie(w, &http.Cookie{
 		Name: auth.CookieName(), Value: access, Path: "/", HttpOnly: true,
-		SameSite: http.SameSiteLaxMode, Secure: secure, Expires: auth.TokenExpiry(),
+		SameSite: http.SameSiteStrictMode, Secure: secureCookies(r), Expires: auth.TokenExpiry(),
 	})
 }
 
-func clearAuthCookies(w http.ResponseWriter) {
+func clearAuthCookies(w http.ResponseWriter, r *http.Request) {
 	for _, name := range []string{auth.CookieName(), auth.LegacyCookieName()} {
-		http.SetCookie(w, &http.Cookie{Name: name, Value: "", Path: "/", HttpOnly: true, MaxAge: -1})
+		http.SetCookie(w, &http.Cookie{
+			Name: name, Value: "", Path: "/", HttpOnly: true, MaxAge: -1,
+			SameSite: http.SameSiteStrictMode, Secure: secureCookies(r),
+		})
 	}
 }
 
-func (s *Server) checkLoginRate(w http.ResponseWriter, r *http.Request) bool {
-	key := "login:" + clientIP(r)
-	n := rateLimitLocal(key)
-	if n > 20 {
+// Login limits: per client IP (all attempts) and per account (failures only).
+const (
+	loginPerIP          = 20
+	loginIPWindow       = time.Minute
+	loginFailPerAccount = 10
+	loginAccountWindow  = 15 * time.Minute
+)
+
+var loginLimiter = newWindowLimiter(10000)
+
+func (s *Server) checkLoginRate(w http.ResponseWriter, r *http.Request, email string) bool {
+	tooMany := loginLimiter.hit("ip:"+clientIP(r), loginIPWindow) > loginPerIP ||
+		(email != "" && loginLimiter.count("acct:"+email, loginAccountWindow) >= loginFailPerAccount)
+	if tooMany {
 		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Retry-After", "60")
 		w.WriteHeader(http.StatusTooManyRequests)
-		_ = json.NewEncoder(w).Encode(map[string]string{"error": "muitas tentativas — aguarde 1 minuto"})
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "muitas tentativas — aguarde alguns minutos"})
 		return false
 	}
 	return true
 }
 
-var (
-	localRatesMu sync.Mutex
-	localRates   = map[string]struct {
-		n int64
-		t time.Time
-	}{}
-)
-
+// rateLimitLocal counts hits for key in a one-minute window.
 func rateLimitLocal(key string) int64 {
-	localRatesMu.Lock()
-	defer localRatesMu.Unlock()
-	e, ok := localRates[key]
-	if !ok || time.Since(e.t) > time.Minute {
-		localRates[key] = struct {
-			n int64
-			t time.Time
-		}{1, time.Now()}
-		return 1
-	}
-	e.n++
-	localRates[key] = e
-	return e.n
+	return int64(loginLimiter.hit(key, time.Minute))
 }
 
-// loginFailures reads the failure count of the last minute without adding one.
-func loginFailures(key string) int64 {
-	localRatesMu.Lock()
-	defer localRatesMu.Unlock()
-	e, ok := localRates[key]
-	if !ok || time.Since(e.t) > time.Minute {
-		return 0
+func (s *Server) auditLogin(r *http.Request, email, orgID, outcome string, status int) {
+	if s.Audit == nil {
+		return
 	}
-	return e.n
-}
-
-func clearLoginFailures(key string) {
-	localRatesMu.Lock()
-	defer localRatesMu.Unlock()
-	delete(localRates, key)
+	_ = s.Audit.Append(audit.Event{
+		At: time.Now().UTC(), Actor: email, OrgID: orgID, Action: "login " + outcome,
+		Status: status, Detail: "ip:" + clientIP(r),
+	})
 }
 
 func (s *Server) authLogin(w http.ResponseWriter, r *http.Request) {
@@ -88,63 +88,79 @@ func (s *Server) authLogin(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]string{"error": "autenticação desabilitada — configure DOCKERPILOT_ADMIN_EMAIL e DOCKERPILOT_ADMIN_PASSWORD (DOCKPANEL_* também vale)"})
 		return
 	}
-	if !s.checkLoginRate(w, r) {
-		return
-	}
 	var body struct {
 		Email    string `json:"email"`
 		Password string `json:"password"`
 		TOTP     string `json:"totp"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		http.Error(w, "corpo inválido", http.StatusBadRequest)
+	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&body); err != nil {
+		http.Error(w, `{"error":"corpo inválido"}`, http.StatusBadRequest)
 		return
 	}
-	// The per-IP limit trusts X-Forwarded-For, which a client can forge. The
-	// per-account limit cannot be dodged that way.
-	// Only failures count, so someone who logs in often is never locked out.
-	accountKey := "login-account:" + strings.ToLower(strings.TrimSpace(body.Email))
-	if loginFailures(accountKey) >= 10 {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusTooManyRequests)
-		_ = json.NewEncoder(w).Encode(map[string]string{"error": "muitas tentativas para esta conta — aguarde 1 minuto"})
+	email := strings.ToLower(strings.TrimSpace(body.Email))
+	if !s.checkLoginRate(w, r, email) {
 		return
 	}
-	if s.MFA != nil && s.MFA.HasTOTP(body.Email) && !s.MFA.CheckTOTP(body.Email, body.TOTP, time.Now()) {
-		if body.TOTP != "" {
-			rateLimitLocal(accountKey)
-		}
+	fail := func(outcome, msg string, mfa bool) {
+		loginLimiter.hit("acct:"+email, loginAccountWindow)
+		s.auditLogin(r, email, "", outcome, http.StatusUnauthorized)
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusUnauthorized)
-		_ = json.NewEncoder(w).Encode(map[string]any{"error": "código TOTP obrigatório", "mfa": true})
-		return
+		out := map[string]any{"error": msg}
+		if mfa {
+			out["mfa"] = true
+		}
+		_ = json.NewEncoder(w).Encode(out)
 	}
-	res, err := s.Auth.Login(body.Email, body.Password)
-	if err != nil && s.Orgs != nil {
-		if u, ok, err2 := s.Orgs.Authenticate(body.Email, body.Password); err2 == nil && ok {
-			tok, err3 := s.Auth.Issue(auth.User{ID: u.ID, Email: u.Email, Name: u.Name, Role: u.Role, OrgID: u.OrgID})
-			if err3 == nil {
-				clearLoginFailures(accountKey)
-				setAuthCookies(w, r, tok)
-				writeJSON(w, map[string]interface{}{"user": auth.User{ID: u.ID, Email: u.Email, Name: u.Name, Role: u.Role, OrgID: u.OrgID}})
-				return
-			}
+
+	// Password first. The second factor is only discussed once the password is
+	// right, so the answer never tells who has MFA turned on.
+	user, ok := s.Auth.CheckAdmin(email, body.Password)
+	if !ok && s.Orgs != nil {
+		if du, found, err := s.Orgs.Authenticate(email, body.Password); err == nil && found {
+			user = auth.User{ID: du.ID, Email: du.Email, Name: du.Name, Role: du.Role, OrgID: du.OrgID, Src: auth.SrcDirectory}
+			ok = true
 		}
 	}
+	if !ok {
+		fail("falhou", "Email ou senha incorretos", false)
+		return
+	}
+	if s.MFA != nil && s.MFA.HasTOTP(user.Email) {
+		if strings.TrimSpace(body.TOTP) == "" {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusUnauthorized)
+			_ = json.NewEncoder(w).Encode(map[string]any{"error": "código TOTP obrigatório", "mfa": true})
+			return
+		}
+		if !s.MFA.UseTOTP(user.Email, body.TOTP, time.Now()) {
+			fail("totp inválido", "código TOTP inválido", true)
+			return
+		}
+	}
+	tok, err := s.Auth.Issue(user)
 	if err != nil {
-		rateLimitLocal(accountKey)
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusUnauthorized)
-		_ = json.NewEncoder(w).Encode(map[string]string{"error": "Email ou senha incorretos"})
+		writeErr(w, err)
 		return
 	}
-	clearLoginFailures(accountKey)
-	setAuthCookies(w, r, res.AccessToken)
-	writeJSON(w, map[string]interface{}{"user": res.User})
+	loginLimiter.reset("acct:" + email)
+	s.auditLogin(r, user.Email, user.OrgID, "ok", http.StatusOK)
+	setAuthCookies(w, r, tok)
+	writeJSON(w, map[string]interface{}{"user": user})
 }
 
 func (s *Server) authLogout(w http.ResponseWriter, r *http.Request) {
-	clearAuthCookies(w)
+	if s.Auth != nil && s.Auth.Enabled {
+		for _, name := range []string{auth.CookieName(), auth.LegacyCookieName()} {
+			if c, err := r.Cookie(name); err == nil && c.Value != "" {
+				_ = s.Auth.Revoke(c.Value)
+			}
+		}
+		if h := r.Header.Get("Authorization"); strings.HasPrefix(strings.ToLower(h), "bearer ") {
+			_ = s.Auth.Revoke(strings.TrimSpace(h[7:]))
+		}
+	}
+	clearAuthCookies(w, r)
 	writeJSON(w, map[string]bool{"ok": true})
 }
 
@@ -161,50 +177,11 @@ func (s *Server) authMe(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]interface{}{"user": u})
 }
 
+// clientIP is the caller's address. realIPMiddleware has already replaced
+// RemoteAddr with the forwarded client when the peer is a trusted proxy.
 func clientIP(r *http.Request) string {
-	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-		if i := len(xff); i > 0 {
-			parts := splitComma(xff)
-			if len(parts) > 0 {
-				return parts[0]
-			}
-		}
+	if ip := remoteIP(r); ip != nil {
+		return ip.String()
 	}
-	host := r.RemoteAddr
-	if i := lastColon(host); i >= 0 {
-		return host[:i]
-	}
-	return host
-}
-
-func splitComma(s string) []string {
-	var out []string
-	start := 0
-	for i := 0; i < len(s); i++ {
-		if s[i] == ',' {
-			out = append(out, trimSpace(s[start:i]))
-			start = i + 1
-		}
-	}
-	out = append(out, trimSpace(s[start:]))
-	return out
-}
-
-func trimSpace(s string) string {
-	for len(s) > 0 && (s[0] == ' ' || s[0] == '\t') {
-		s = s[1:]
-	}
-	for len(s) > 0 && (s[len(s)-1] == ' ' || s[len(s)-1] == '\t') {
-		s = s[:len(s)-1]
-	}
-	return s
-}
-
-func lastColon(s string) int {
-	for i := len(s) - 1; i >= 0; i-- {
-		if s[i] == ':' {
-			return i
-		}
-	}
-	return -1
+	return r.RemoteAddr
 }

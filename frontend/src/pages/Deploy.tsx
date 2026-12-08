@@ -175,7 +175,7 @@ export default function Deploy() {
       <PageInner wide>
         <PageHeader
           large
-          title="Deploy"
+          title="Compose"
           description={`Orquestração de stacks em ${hostLabel} — compose, status ao vivo, drift e logs.`}
           badge={
             <span className={`badge ${runningCount === services.length && services.length > 0 ? 'badge-ok' : 'badge-warning'}`}>

@@ -49,25 +49,17 @@ func isIdentityAdmin(path string) bool {
 	switch {
 	case strings.HasPrefix(path, "/api/users"),
 		strings.HasPrefix(path, "/api/teams"),
-		strings.HasPrefix(path, "/api/orgs"):
+		strings.HasPrefix(path, "/api/orgs"),
+		// Enrolling a remote agent hands out a client certificate: admin only.
+		strings.HasPrefix(path, "/api/agents"):
 		return true
 	default:
 		return false
 	}
 }
 
-// CanReadAudit is true for roles that may open the audit log.
-func CanReadAudit(role string) bool {
-	switch strings.ToLower(role) {
-	case RoleAdmin, RoleOperator, RoleAuditor, "":
-		return true
-	default:
-		return false
-	}
-}
-
-// Rank orders roles by power: admin > operator > auditor > viewer. Unknown
-// roles rank 0.
+// Rank orders the roles: admin 4, operator 3, auditor 2, viewer 1.
+// Unknown roles rank 0 so they never outrank anything.
 func Rank(role string) int {
 	switch strings.ToLower(strings.TrimSpace(role)) {
 	case RoleAdmin:
@@ -83,12 +75,24 @@ func Rank(role string) int {
 	}
 }
 
-// CanGrant reports whether a caller with role granter may hand out role, for
-// example in an API key or a guest session. Nobody can grant more than they
-// have. An empty granter means authentication is off, where any role goes.
-func CanGrant(granter, role string) bool {
-	if strings.TrimSpace(granter) == "" {
-		return Rank(role) > 0
+// CanGrant reports whether actor may hand out target. Nobody grants above
+// their own role. An empty actor is the auth-off single-operator mode.
+func CanGrant(actor, target string) bool {
+	if Rank(target) == 0 {
+		return false
 	}
-	return Rank(role) > 0 && Rank(role) <= Rank(granter)
+	if strings.TrimSpace(actor) == "" {
+		return true
+	}
+	return Rank(target) <= Rank(actor)
+}
+
+// CanReadAudit is true for roles that may open the audit log.
+func CanReadAudit(role string) bool {
+	switch strings.ToLower(role) {
+	case RoleAdmin, RoleOperator, RoleAuditor, "":
+		return true
+	default:
+		return false
+	}
 }

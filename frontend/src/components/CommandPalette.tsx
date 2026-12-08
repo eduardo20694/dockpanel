@@ -15,6 +15,9 @@ type PaletteItem = {
 
 const routes: PaletteItem[] = [
   { id: 'home', to: '/', label: 'Painel', hint: 'Visão da infraestrutura' },
+  { id: 'apps', to: '/apps', label: 'Apps', hint: 'CI/CD: repo → build → deploy' },
+  { id: 'app-new', to: '/apps/new', label: 'Nova app', hint: 'Conectar repositório ou imagem' },
+  { id: 'deploys', to: '/deploys', label: 'Deploys', hint: 'Execuções do CI/CD ao vivo' },
   { id: 'broke', to: '/broke', label: 'Algo quebrou', hint: 'Último ship e o que fazer' },
   { id: 'problems', to: '/problems', label: 'Erros', hint: 'Crash loop, OOM, exit code' },
   { id: 'containers', to: '/containers', label: 'Containers', hint: 'Start, stop, logs, terminal' },
@@ -31,10 +34,10 @@ const routes: PaletteItem[] = [
   { id: 'security', to: '/security', label: 'Segurança', hint: 'Auditoria de configuração' },
   { id: 'logs', to: '/logs', label: 'Log Center', hint: 'Busca e incidentes' },
   { id: 'alerts', to: '/alerts', label: 'Alertas', hint: 'Histórico e canais' },
-  { id: 'deploy', to: '/deploy', label: 'Deploy', hint: 'Compose up e drift' },
+  { id: 'deploy', to: '/deploy', label: 'Compose', hint: 'Compose up e drift' },
   { id: 'settings', to: '/settings', label: 'Organização', hint: 'Usuários, times, SSO, auditoria' },
   { id: 'keys', to: '/chaves', label: 'Chaves de API', hint: 'Claude e Cursor' },
-  { id: 'cicd', to: '/cicd', label: 'CI/CD', hint: 'Pipelines, execuções e deploy' },
+  { id: 'cicd', to: '/cicd', label: 'Pipelines', hint: 'CI/CD com YAML: testes, build, deploy, DORA' },
   { id: 'cicd-new', to: '/cicd/pipelines/novo', label: 'Novo pipeline', hint: 'Teste, build e deploy a cada push' },
   { id: 'git', to: '/git', label: 'Repositórios', hint: 'Git: commits, arquivos e webhooks' },
   { id: 'gitops', to: '/gitops', label: 'GitOps', hint: 'Repo, webhook e diff' },

@@ -55,6 +55,12 @@ export const IconSwarm: Icon = (p) => (
 export const IconKube: Icon = (p) => (
   <svg {...base(p)}><path d="M12 2.5l8 3.9 2 8.6-5.6 6.9H7.6L2 15l2-8.6z" /><circle cx="12" cy="12" r="2.6" /><path d="M12 6v3.4M12 14.6V18M6.6 9.4l3 1.4M14.4 13.2l3 1.4M17.4 9.4l-3 1.4M9.6 13.2l-3 1.4" /></svg>
 )
+export const IconHistory: Icon = (p) => (
+  <svg {...base(p)}><path d="M3.5 12a8.5 8.5 0 102.5-6" /><path d="M3 4v4h4" /><path d="M12 7.5V12l3 2" /></svg>
+)
+export const IconCompose: Icon = (p) => (
+  <svg {...base(p)}><path d="M14 3H7a2 2 0 00-2 2v14a2 2 0 002 2h10a2 2 0 002-2V8z" /><path d="M14 3v5h5" /><path d="M9 13h6M9 17h4" /></svg>
+)
 export const IconSync: Icon = (p) => (
   <svg {...base(p)}><path d="M21 12a9 9 0 01-15.5 6.3L3 16" /><path d="M3 12a9 9 0 0115.5-6.3L21 8" /><path d="M21 3v5h-5M3 21v-5h5" /></svg>
 )

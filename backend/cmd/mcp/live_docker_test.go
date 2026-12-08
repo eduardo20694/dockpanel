@@ -89,7 +89,7 @@ func TestLiveDockerTools(t *testing.T) {
 		{"create_user", map[string]any{"email": "ops@dockpilot.dev", "password": "senha-forte", "role": "operator", "name": "Ops"}, "ops@"},
 		{"docker_proxy", map[string]any{"method": "GET", "path": "/info"}, "status"},
 		{"kubernetes_proxy", map[string]any{"method": "GET", "path": "/api/v1/pods"}, "não configurado"},
-		{"create_stack", map[string]any{"project": "demo", "project_path": dir + "/stack", "compose": "services:\n  nap:\n    image: busybox:1.36\n    command: [\"sleep\", \"30\"]\n"}, "revisão"},
+		{"create_stack", map[string]any{"project": "demo", "project_path": composeDir + "/novo-stack", "compose": "services:\n  nap:\n    image: busybox:1.36\n    command: [\"sleep\", \"30\"]\n"}, "revisão"},
 	}
 	var failed int
 	for _, call := range calls {

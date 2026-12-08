@@ -10,6 +10,7 @@ func TestIssueAuthenticateRevokeExpire(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = s.Close() })
 	token, key, err := s.Issue("default", "ana", "laptop", "operator", time.Hour)
 	if err != nil || token == "" || key.Prefix == "" {
 		t.Fatal(err)
@@ -41,10 +42,10 @@ func TestIssueAuthenticateRevokeExpire(t *testing.T) {
 	if _, err := s.Authenticate(short); err != ErrExpired {
 		t.Fatalf("got %v", err)
 	}
-	if err := AllowTool(Principal{Role: "viewer"}, "container_action"); err != ErrForbidden {
+	if err := AllowTool(Principal{Role: "viewer"}, "container_action", nil); err != ErrForbidden {
 		t.Fatalf("got %v", err)
 	}
-	if err := AllowTool(Principal{Role: "operator"}, "list_containers"); err != nil {
+	if err := AllowTool(Principal{Role: "operator"}, "list_containers", nil); err != nil {
 		t.Fatal(err)
 	}
 }

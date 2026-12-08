@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -50,6 +51,9 @@ func testServer(t *testing.T) *Server {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The login limiter is a package variable, as in the server process: each
+	// test starts with the budget a freshly started panel has.
+	loginLimiter.reset("ip:" + clientIP(httptest.NewRequest(http.MethodGet, "/", nil)))
 	return NewServerFromDeps(Deps{
 		Auth: svc, LogStore: logs, Audit: aud, Orgs: orgs, Resolved: res, DataDir: dir,
 	})
@@ -161,7 +165,12 @@ func TestIntegrationRBACReadonlySSOAndStacks(t *testing.T) {
 	}
 	t.Setenv("DOCKERPILOT_READONLY", "")
 
-	proj := t.TempDir()
+	proj := filepath.ToSlash(t.TempDir())
+	t.Setenv("DOCKERPILOT_PROJECT_ROOTS", proj)
+	outside := do(s, http.MethodPost, "/api/stacks/apply", `{"project":"api","projectPath":"`+filepath.ToSlash(t.TempDir())+`","compose":"services: {}","action":"save"}`, admin)
+	if outside.Code != http.StatusBadRequest || !strings.Contains(outside.Body.String(), "raízes") {
+		t.Fatalf("pasta fora das raízes %d %s", outside.Code, outside.Body.String())
+	}
 	body := `{"project":"api","projectPath":"` + proj + `","compose":"services:\n  api:\n    image: ghcr.io/acme/api:2.0.0\n","action":"save"}`
 	applied := do(s, http.MethodPost, "/api/stacks/apply", body, admin)
 	if applied.Code != 200 {
@@ -195,16 +204,17 @@ func TestIntegrationRBACReadonlySSOAndStacks(t *testing.T) {
 
 	t.Setenv("DOCKERPILOT_OIDC_ISSUER", "https://login.example.com")
 	t.Setenv("DOCKERPILOT_OIDC_CLIENT_ID", "dockpilot")
-	t.Setenv("DOCKERPILOT_OIDC_HMAC_SECRET", "sso-secret-for-tests")
+	t.Setenv("DOCKERPILOT_OIDC_HMAC_SECRET", "sso-secret-for-tests-32-characters!")
+	t.Setenv("DOCKERPILOT_OIDC_OPERATOR_GROUP", "dockpilot-operators")
 	cfg := do(s, http.MethodGet, "/api/auth/sso", "", "")
 	if cfg.Code != 200 || !strings.Contains(cfg.Body.String(), `"enabled":true`) {
 		t.Fatalf("sso config %d %s", cfg.Code, cfg.Body.String())
 	}
 	tok := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
 		"iss": "https://login.example.com", "aud": "dockpilot", "email": "ana@org.dev", "name": "Ana",
-		"groups": []string{"dockpilot-operators"}, "exp": time.Now().Add(time.Hour).Unix(),
+		"groups": []string{"dockpilot-operators"}, "exp": time.Now().Add(time.Hour).Unix(), "iat": time.Now().Unix(),
 	})
-	signed, err := tok.SignedString([]byte("sso-secret-for-tests"))
+	signed, err := tok.SignedString([]byte("sso-secret-for-tests-32-characters!"))
 	if err != nil {
 		t.Fatal(err)
 	}

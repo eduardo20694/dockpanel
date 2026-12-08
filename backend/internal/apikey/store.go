@@ -211,6 +211,10 @@ func (s *Store) IssueGuest(orgID, name, role string, hours int, stacks, hosts []
 	if !validRole(role) {
 		return "", Key{}, errors.New("papel inválido")
 	}
+	if role == "admin" {
+		// An admin guest could mint unscoped keys and users, so the scope would mean nothing.
+		return "", Key{}, errors.New("acesso de consultor não pode ser admin")
+	}
 	if strings.TrimSpace(name) == "" {
 		return "", Key{}, errors.New("nome obrigatório")
 	}
@@ -244,6 +248,20 @@ func (s *Store) Touch(id string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	_, _ = s.db.Exec(`UPDATE api_keys SET last_used_at=? WHERE id=?`, time.Now().UnixMilli(), id)
+}
+
+// Get returns one key of the organization, revoked or not.
+func (s *Store) Get(orgID, id string) (Key, error) {
+	list, err := s.List(orgID)
+	if err != nil {
+		return Key{}, err
+	}
+	for _, k := range list {
+		if k.ID == id {
+			return k, nil
+		}
+	}
+	return Key{}, errors.New("chave não encontrada")
 }
 
 func (s *Store) Revoke(orgID, id string) error {

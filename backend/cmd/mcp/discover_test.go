@@ -10,8 +10,8 @@ import (
 
 func TestDescribeEnvironmentsOffline(t *testing.T) {
 	pool, err := dockerclient.NewPool([]dockerclient.HostConfig{
-		{ID: "local", Label: "Local", DockerHost: "unix:///tmp/dockpilot-ausente.sock"},
-		{ID: "pod", Label: "Podman", Kind: "podman", DockerHost: "unix:///run/podman/podman.sock"},
+		{ID: "local", Label: "Local", DockerHost: missingSock("ausente")},
+		{ID: "pod", Label: "Podman", Kind: "podman", DockerHost: missingSock("podman")},
 	}, "local")
 	if err != nil {
 		t.Fatal(err)

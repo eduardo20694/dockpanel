@@ -50,6 +50,11 @@ const CIMetricsPage = lazy(() => import('./pages/CIMetrics'))
 const CIRunPage = lazy(() => import('./pages/CIRun'))
 const PipelineEditor = lazy(() => import('./pages/PipelineEditor'))
 const GitRepos = lazy(() => import('./pages/GitRepos'))
+const Apps = lazy(() => import('./pages/Apps'))
+const AppNew = lazy(() => import('./pages/AppNew'))
+const AppDetail = lazy(() => import('./pages/AppDetail'))
+const Deploys = lazy(() => import('./pages/Deploys'))
+const RunPage = lazy(() => import('./pages/Deploys').then((m) => ({ default: m.RunPage })))
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { staleTime: 15_000, retry: 1 } },
@@ -106,6 +111,11 @@ function AppRoutes() {
       <Route path="/login" element={<Navigate to="/" replace />} />
       <Route element={<PanelShell />}>
         <Route path="/" element={<Dashboard />} />
+        <Route path="/apps" element={<Apps />} />
+        <Route path="/apps/new" element={<AppNew />} />
+        <Route path="/apps/:id" element={<AppDetail />} />
+        <Route path="/deploys" element={<Deploys />} />
+        <Route path="/runs/:id" element={<RunPage />} />
         <Route path="/broke" element={<Broke />} />
         <Route path="/problems" element={<Problems />} />
         <Route path="/settings" element={<Settings />} />

@@ -45,12 +45,23 @@ func TOTPCode(secret string, at time.Time) (string, error) {
 }
 
 func VerifyTOTP(secret, code string, at time.Time) bool {
+	_, ok := matchTOTP(secret, code, at)
+	return ok
+}
+
+// matchTOTP returns the 30-second counter the code belongs to, so callers can
+// refuse a code that was already used.
+func matchTOTP(secret, code string, at time.Time) (int64, bool) {
 	code = strings.TrimSpace(code)
+	if len(code) != 6 {
+		return 0, false
+	}
 	for _, delta := range []time.Duration{0, -30 * time.Second, 30 * time.Second} {
-		got, err := TOTPCode(secret, at.Add(delta))
+		when := at.Add(delta)
+		got, err := TOTPCode(secret, when)
 		if err == nil && hmac.Equal([]byte(got), []byte(code)) {
-			return true
+			return when.Unix() / 30, true
 		}
 	}
-	return false
+	return 0, false
 }

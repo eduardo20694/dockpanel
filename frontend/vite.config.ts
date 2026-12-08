@@ -11,7 +11,9 @@ export default defineConfig(({ mode }) => ({
     proxy: {
       '/api': {
         target: 'http://localhost:8080',
-        changeOrigin: true,
+        // Keep the browser's Host (localhost:5173) so it matches the Origin
+        // the backend checks on writes and WebSockets.
+        changeOrigin: false,
         ws: true,
         cookieDomainRewrite: 'localhost',
       },

@@ -44,7 +44,7 @@ export default function CIMetricsPage() {
     <PageShell>
       <PageInner wide>
         <div className="mb-4 text-xs text-text-faint">
-          <Link to="/cicd" className="hover:text-text">CI/CD</Link>
+          <Link to="/cicd" className="hover:text-text">Pipelines</Link>
           <span className="mx-1.5">/</span>
           <span className="text-text-muted">Métricas</span>
         </div>

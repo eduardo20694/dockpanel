@@ -179,33 +179,36 @@ func TestCICDToolsSDK(t *testing.T) {
 	}
 }
 
+// noArgs is a tool call without arguments, for the policy checks.
+func noArgs(string) string { return "" }
+
 func TestScopedKeysCannotUseCICD(t *testing.T) {
 	guest := apikey.Principal{Role: "operator", Guest: true, Hosts: []string{"prod"}}
 	for _, tool := range []string{"cicd_run", "cicd_pipelines", "git_file", "git_repo_add"} {
-		if err := guest.AllowsCall(tool, "prod", ""); err == nil {
+		if err := guest.AllowsCall(tool, "prod", noArgs, nil); err == nil {
 			t.Errorf("convidado usou %s", tool)
 		}
 	}
 	viewer := apikey.Principal{Role: "viewer"}
-	if err := apikey.AllowTool(viewer, "cicd_run"); err == nil {
+	if err := apikey.AllowTool(viewer, "cicd_run", noArgs); err == nil {
 		t.Fatal("viewer disparou pipeline")
 	}
-	if err := apikey.AllowTool(viewer, "cicd_runs"); err != nil {
+	if err := apikey.AllowTool(viewer, "cicd_runs", noArgs); err != nil {
 		t.Fatal("viewer não leu execuções")
 	}
-	if err := apikey.AllowTool(apikey.Principal{Role: "operator"}, "cicd_approve"); err != nil {
+	if err := apikey.AllowTool(apikey.Principal{Role: "operator"}, "cicd_approve", noArgs); err != nil {
 		t.Fatal("operator não aprova")
 	}
-	if apikey.AllowTool(viewer, "cicd_preview_remove") == nil || apikey.AllowTool(viewer, "cicd_previews") != nil {
+	if apikey.AllowTool(viewer, "cicd_preview_remove", noArgs) == nil || apikey.AllowTool(viewer, "cicd_previews", noArgs) != nil {
 		t.Fatal("viewer e previews")
 	}
 	for _, tool := range []string{"cicd_rollback", "cicd_schedule_save", "cicd_schedule_delete", "cicd_pipeline_delete"} {
-		if apikey.AllowTool(viewer, tool) == nil || !apikey.IsMutating(tool) {
+		if apikey.AllowTool(viewer, tool, noArgs) == nil || !apikey.IsMutating(tool) {
 			t.Errorf("viewer usou %s", tool)
 		}
 	}
 	for _, tool := range []string{"cicd_metrics", "cicd_environments", "cicd_diagnose", "cicd_logs", "cicd_wait", "cicd_schedules"} {
-		if apikey.AllowTool(viewer, tool) != nil || apikey.IsMutating(tool) {
+		if apikey.AllowTool(viewer, tool, noArgs) != nil || apikey.IsMutating(tool) {
 			t.Errorf("viewer não leu %s", tool)
 		}
 	}

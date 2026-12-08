@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -114,7 +115,15 @@ func (s *Server) revokeAgent(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]bool{"ok": true})
 }
 
+// identityStatus reports what the login really enforces. LDAP and passkeys
+// have library code but no login flow yet, so they are reported as not
+// available instead of looking configured.
 func (s *Server) identityStatus(w http.ResponseWriter, r *http.Request) {
+	sso := auth.SSOConfig()
+	mfa := []string{}
+	if s.MFA != nil {
+		mfa = append(mfa, "totp")
+	}
 	writeJSON(w, map[string]any{
 		"providers": []map[string]string{
 			{"id": "google", "name": "Google"},
@@ -123,9 +132,11 @@ func (s *Server) identityStatus(w http.ResponseWriter, r *http.Request) {
 			{"id": "generic", "name": "OIDC genérico"},
 			{"id": "ldap", "name": "LDAP / Active Directory"},
 		},
-		"mfa":      []string{"totp", "passkey"},
-		"ldap":     ldapOn(),
-		"passkeys": 0,
+		"sso":            map[string]any{"enabled": sso.Enabled, "mode": sso.Mode},
+		"mfa":            mfa,
+		"ldap":           false,
+		"ldapConfigured": ldapOn(),
+		"passkeys":       0,
 	})
 }
 
@@ -205,6 +216,15 @@ func (s *Server) browseFiles(w http.ResponseWriter, r *http.Request) {
 	if dir == "" {
 		dir = "/"
 	}
+	// Listing runs ls inside the container through exec: an operator action.
+	if belowOperator(r) {
+		writeForbidden(w, "listar arquivos de container exige operator")
+		return
+	}
+	if !strings.HasPrefix(dir, "/") || len(dir) > 4096 || strings.ContainsRune(dir, 0) {
+		writeBadRequest(w, errors.New("caminho inválido"))
+		return
+	}
 	containerName := r.URL.Query().Get("container")
 	s.auditAccess(r, "files read", containerName+" "+dir)
 	if containerName == "" {
@@ -226,7 +246,7 @@ func (s *Server) browseFiles(w http.ResponseWriter, r *http.Request) {
 
 func listContainerDir(ctx context.Context, cli *client.Client, containerName, dir string) (string, error) {
 	exec, err := cli.ContainerExecCreate(ctx, containerName, types.ExecConfig{
-		Cmd: []string{"ls", "-ln", dir}, AttachStdout: true, AttachStderr: true,
+		Cmd: []string{"ls", "-ln", "--", dir}, AttachStdout: true, AttachStderr: true,
 	})
 	if err != nil {
 		return "", err

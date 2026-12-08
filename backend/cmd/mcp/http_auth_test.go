@@ -23,7 +23,7 @@ import (
 func TestMCPHTTPKeyAuth(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("DOCKERPILOT_DATA_DIR", dir)
-	t.Setenv("DOCKERPILOT_HOSTS", `[{"id":"local","label":"Local","dockerHost":"unix:///var/run/docker.sock"}]`)
+	t.Setenv("DOCKERPILOT_HOSTS", `[{"id":"local","label":"Local","dockerHost":"`+localSock()+`"}]`)
 	pool, err := dockerclient.NewPoolFromEnv()
 	if err != nil {
 		t.Fatal(err)
@@ -35,6 +35,7 @@ func TestMCPHTTPKeyAuth(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = keys.Close() })
 	admin, _, err := keys.Issue("default", "admin", "admin", "admin", time.Hour)
 	if err != nil {
 		t.Fatal(err)
@@ -91,6 +92,35 @@ func TestMCPHTTPKeyAuth(t *testing.T) {
 		out := httpCall(t, ts.URL, viewer, "container_action", map[string]any{"container": "x", "action": "stop"})
 		if !strings.Contains(out, "permissão") {
 			t.Fatalf("%s", out)
+		}
+	})
+	t.Run("sessão de outra chave", func(t *testing.T) {
+		init := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"` + mcp.LATEST_PROTOCOL_VERSION + `","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}`
+		req, _ := http.NewRequest(http.MethodPost, ts.URL+"/mcp", strings.NewReader(init))
+		req.Header.Set("Authorization", "Bearer "+admin)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		sid := resp.Header.Get("Mcp-Session-Id")
+		if sid == "" {
+			t.Skip("servidor sem sessão")
+		}
+		list := `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`
+		req, _ = http.NewRequest(http.MethodPost, ts.URL+"/mcp", strings.NewReader(list))
+		req.Header.Set("Authorization", "Bearer "+viewer)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Mcp-Session-Id", sid)
+		resp, err = http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusForbidden {
+			t.Fatalf("status %d, esperava 403", resp.StatusCode)
 		}
 	})
 }

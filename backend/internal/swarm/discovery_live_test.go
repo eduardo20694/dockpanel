@@ -60,13 +60,15 @@ func TestLiveDiscoveryThroughAgent(t *testing.T) {
 
 	const svc, netName = "dpcitest_agent", "dpcitest_agentnet"
 	_ = cli.ServiceRemove(ctx, svc)
-	time.Sleep(time.Second)
-	_ = cli.NetworkRemove(ctx, netName)
-	nw, err := cli.NetworkCreate(ctx, netName, types.NetworkCreate{Driver: "overlay", Options: map[string]string{}})
-	if err != nil {
+	removeNetwork(ctx, cli, netName)
+	if _, err := cli.NetworkCreate(ctx, netName, types.NetworkCreate{Driver: "overlay", Options: map[string]string{}}); err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = cli.NetworkRemove(context.Background(), nw.ID) }()
+	// Runs after the service is removed (defers run last-in, first-out).
+	defer func() {
+		_ = cli.ServiceRemove(context.Background(), svc)
+		removeNetwork(context.Background(), cli, netName)
+	}()
 	spec := swarm.ServiceSpec{
 		Annotations: swarm.Annotations{Name: svc},
 		Mode:        swarm.ServiceMode{Global: &swarm.GlobalService{}},
@@ -202,5 +204,19 @@ func TestLiveDiscoveryThroughAgent(t *testing.T) {
 		if h.ID == n.HostID {
 			t.Fatalf("o host do node ficou: %+v", h)
 		}
+	}
+}
+
+// removeNetwork removes an overlay network and waits until it is gone: while
+// the tasks of a removed service shut down, the network is still in use.
+func removeNetwork(ctx context.Context, cli *client.Client, name string) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	for ctx.Err() == nil {
+		_ = cli.NetworkRemove(ctx, name)
+		if _, err := cli.NetworkInspect(ctx, name, types.NetworkInspectOptions{}); err != nil && client.IsErrNotFound(err) {
+			return
+		}
+		time.Sleep(500 * time.Millisecond)
 	}
 }
