@@ -91,6 +91,7 @@ async function mock(page: Page, role = 'admin', overrides: Record<string, unknow
 
     if (p === '/api/auth/config') return json({ enabled: true })
     if (p === '/api/auth/me') return json({ user: { id: 'u1', email: 'ana@org.dev', name: 'Ana', role, orgId: 'default' } })
+    if (p === '/api/delivery') return json({ mode: 'both', source: 'auto', locked: false, apps: 1, pipelines: 0 })
     if (p === '/api/hosts') return json({ defaultHost: 'prod', hosts: [{ id: 'prod', label: 'Produção', dockerHost: '', kind: 'docker', status: 'online' }] })
     if (p === '/api/edge') return json({ proxies: [{ hostId: 'prod', settings: { installed: true, https: true, email: 'ops@acme.dev' }, state: 'running' }] })
     if (p === '/api/apps' && method === 'GET') return json({ apps: [shownApp, ...(extra.apps || [])] })

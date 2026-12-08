@@ -396,7 +396,7 @@ DOCKERPILOT_JWT_SECRET=<segredo-com-32-ou-mais>
 DOCKERPILOT_HOSTS=[{"id":"local","label":"Docker","dockerHost":""}]
 ```
 
-Opcionais: `DOCKERPILOT_SECRETS_KEY` (cofre e credenciais de git), `DOCKERPILOT_PUBLIC_URL`, `DOCKERPILOT_CI_WORKERS`, `DOCKERPILOT_READONLY=1`, `DOCKERPILOT_OIDC_ISSUER`, `DOCKERPILOT_OIDC_CLIENT_ID`, `DOCKERPILOT_OIDC_HMAC_SECRET`, `DOCKERPILOT_OIDC_ADMIN_GROUP`, `DOCKERPILOT_K8S_API`, `DOCKERPILOT_K8S_TOKEN`, `DOCKERPILOT_CPU_USD_HOUR`, `DOCKERPILOT_MEM_GB_USD_HOUR`, `DOCKERPILOT_DATA_DIR`, `DOCKERPILOT_COMPOSE_PATH`, `DOCKERPILOT_LOG_RETENTION_DAYS`, `DOCKERPILOT_TRIVY_CA`.
+Opcionais: `DOCKERPILOT_SECRETS_KEY` (cofre e credenciais de git), `DOCKERPILOT_PUBLIC_URL`, `DOCKERPILOT_DELIVERY` (`apps`, `pipelines` ou `both`; fixa a entrega), `DOCKERPILOT_CI_WORKERS`, `DOCKERPILOT_READONLY=1`, `DOCKERPILOT_OIDC_ISSUER`, `DOCKERPILOT_OIDC_CLIENT_ID`, `DOCKERPILOT_OIDC_HMAC_SECRET`, `DOCKERPILOT_OIDC_ADMIN_GROUP`, `DOCKERPILOT_K8S_API`, `DOCKERPILOT_K8S_TOKEN`, `DOCKERPILOT_CPU_USD_HOUR`, `DOCKERPILOT_MEM_GB_USD_HOUR`, `DOCKERPILOT_DATA_DIR`, `DOCKERPILOT_COMPOSE_PATH`, `DOCKERPILOT_LOG_RETENTION_DAYS`, `DOCKERPILOT_TRIVY_CA`.
 
 O scan de CVE usa o binário `trivy` se ele estiver no PATH; sem ele, roda o container `aquasec/trivy` e guarda a base no volume `dockerpilot-trivy-cache`. Em rede que inspeciona TLS (proxy corporativo), aponte `DOCKERPILOT_TRIVY_CA` para um arquivo PEM no host do Docker com o CA da empresa: ele entra no container somado aos CAs públicos, então os registries comuns continuam funcionando.
 
@@ -492,6 +492,16 @@ Com `kind` vazio ou `auto` em `DOCKERPILOT_HOSTS`, o Dockpilot lê o daemon. Sem
 ## Pipelines: CI/CD com YAML no repositório
 
 As **Apps** (acima) são o caminho curto: um repositório vira um container no ar com domínio e HTTPS. As **Pipelines** (**Entrega → Pipelines**) são para quem quer controlar cada passo: um `.dockpilot.yml` com testes, build, push e deploy em compose, stack ou serviço do Swarm, com gatilhos por tag, PR e cron, aprovação, ambientes e métricas DORA. As duas convivem; os dados das pipelines ficam em `DATA_DIR/pipelines`. Os webhooks dividem a mesma URL: IDs `repo_…` vão para as pipelines e IDs `app_…` para as apps.
+
+### Apps, Pipelines ou as duas
+
+Cada painel escolhe o que oferece em **Organização → Entrega**: só as Apps, só as Pipelines ou as duas. Só admins trocam. A escolha vale para todo mundo e para tudo de uma vez:
+
+- o menu, a paleta de comandos e o painel inicial mostram só o que está ligado; quem abre um link antigo de uma tela desligada vê o motivo e um atalho para a outra;
+- a API do lado desligado responde `409` com `"code": "delivery_off"`, webhooks incluídos, e nada dele roda: nem fila, nem agendamento, nem monitor;
+- o `dockerpilot-mcp` lê o mesmo arquivo a cada chamada: a lista de ferramentas só traz o lado ligado (`list_apps`, `deploy_app`… ou `cicd_*` e `git_*`) e um agente que guardou a lista antiga recebe o motivo em vez de rodar algo. Ninguém precisa reiniciar o painel nem o MCP.
+
+Nada é apagado ao desligar: ao ligar de novo, apps, pipelines, históricos e segredos voltam como estavam. A troca entra na auditoria. Sem escolha salva, o Dockpilot decide pelo que já existe: as duas quando há apps e pipelines, só o lado que tem dados quando só um tem, e Apps numa instalação nova. Para fixar a escolha pelo ambiente (o painel mostra e não deixa trocar), use `DOCKERPILOT_DELIVERY=apps`, `pipelines` ou `both`. A escolha fica em `DATA_DIR/delivery.json`.
 
 O Dockpilot leva o código do repositório até o Docker ou o Swarm, sem outro servidor de CI.
 

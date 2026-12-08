@@ -50,6 +50,8 @@ func isIdentityAdmin(path string) bool {
 	case strings.HasPrefix(path, "/api/users"),
 		strings.HasPrefix(path, "/api/teams"),
 		strings.HasPrefix(path, "/api/orgs"),
+		// Which CI/CD the panel offers is an instance-wide choice.
+		strings.HasPrefix(path, "/api/delivery"),
 		// Enrolling a remote agent hands out a client certificate: admin only.
 		strings.HasPrefix(path, "/api/agents"):
 		return true

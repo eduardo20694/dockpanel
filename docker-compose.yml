@@ -42,6 +42,8 @@ services:
       # Cofre e CI/CD (vazios = padrões; veja o README)
       DOCKERPILOT_SECRETS_KEY: ${DOCKERPILOT_SECRETS_KEY:-}
       DOCKERPILOT_PUBLIC_URL: ${DOCKERPILOT_PUBLIC_URL:-}
+      # apps, pipelines ou both. Vazio: um admin escolhe em Organização → Entrega.
+      DOCKERPILOT_DELIVERY: ${DOCKERPILOT_DELIVERY:-}
       DOCKERPILOT_CICD_WORKERS: ${DOCKERPILOT_CICD_WORKERS:-2}
       DOCKERPILOT_CICD_SRC_DIR: ${DOCKERPILOT_CICD_SRC_DIR:-/var/lib/dockpilot/src}
     # O build roda no daemon, mas git, o cliente do BuildKit e o Trivy (scan de

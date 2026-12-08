@@ -12,6 +12,8 @@ import { LoadingState } from './components/BackendState'
 import Login from './pages/Login'
 import Dashboard from './pages/Dashboard'
 import { CommandPaletteProvider } from './components/CommandPalette'
+import { DeliveryProvider } from './context/DeliveryContext'
+import DeliveryGate from './components/DeliveryGate'
 
 // Each screen is its own chunk, so the first load only carries the shell,
 // the login and the dashboard.
@@ -63,6 +65,7 @@ const queryClient = new QueryClient({
 function PanelShell() {
   return (
     <HostProvider>
+      <DeliveryProvider>
       <NavProvider>
         <CommandPaletteProvider>
         <div className="app-shell">
@@ -81,6 +84,7 @@ function PanelShell() {
         </div>
         </CommandPaletteProvider>
       </NavProvider>
+      </DeliveryProvider>
     </HostProvider>
   )
 }
@@ -111,21 +115,21 @@ function AppRoutes() {
       <Route path="/login" element={<Navigate to="/" replace />} />
       <Route element={<PanelShell />}>
         <Route path="/" element={<Dashboard />} />
-        <Route path="/apps" element={<Apps />} />
-        <Route path="/apps/new" element={<AppNew />} />
-        <Route path="/apps/:id" element={<AppDetail />} />
-        <Route path="/deploys" element={<Deploys />} />
-        <Route path="/runs/:id" element={<RunPage />} />
+        <Route path="/apps" element={<DeliveryGate side="apps"><Apps /></DeliveryGate>} />
+        <Route path="/apps/new" element={<DeliveryGate side="apps"><AppNew /></DeliveryGate>} />
+        <Route path="/apps/:id" element={<DeliveryGate side="apps"><AppDetail /></DeliveryGate>} />
+        <Route path="/deploys" element={<DeliveryGate side="apps"><Deploys /></DeliveryGate>} />
+        <Route path="/runs/:id" element={<DeliveryGate side="apps"><RunPage /></DeliveryGate>} />
         <Route path="/broke" element={<Broke />} />
         <Route path="/problems" element={<Problems />} />
         <Route path="/settings" element={<Settings />} />
         <Route path="/chaves" element={<APIKeys />} />
         <Route path="/gitops" element={<GitOps />} />
-        <Route path="/cicd" element={<CICD />} />
-        <Route path="/cicd/metrics" element={<CIMetricsPage />} />
-        <Route path="/cicd/runs/:id" element={<CIRunPage />} />
-        <Route path="/cicd/pipelines/:id" element={<PipelineEditor />} />
-        <Route path="/git" element={<GitRepos />} />
+        <Route path="/cicd" element={<DeliveryGate side="pipelines"><CICD /></DeliveryGate>} />
+        <Route path="/cicd/metrics" element={<DeliveryGate side="pipelines"><CIMetricsPage /></DeliveryGate>} />
+        <Route path="/cicd/runs/:id" element={<DeliveryGate side="pipelines"><CIRunPage /></DeliveryGate>} />
+        <Route path="/cicd/pipelines/:id" element={<DeliveryGate side="pipelines"><PipelineEditor /></DeliveryGate>} />
+        <Route path="/git" element={<DeliveryGate side="pipelines"><GitRepos /></DeliveryGate>} />
         <Route path="/segredos" element={<Secrets />} />
         <Route path="/atualizacoes" element={<Updates />} />
         <Route path="/acesso" element={<Access />} />

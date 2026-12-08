@@ -11,6 +11,7 @@ import (
 	"dockerpilot/internal/audit"
 	"dockerpilot/internal/auth"
 	"dockerpilot/internal/cicd"
+	"dockerpilot/internal/delivery"
 	"dockerpilot/internal/dockerclient"
 	"dockerpilot/internal/envx"
 	"dockerpilot/internal/gitops"
@@ -49,6 +50,7 @@ type Server struct {
 	Pipelines *pipelines.Service
 	CICD      *cicd.Engine
 	Nodes     *swarm.Discovery
+	Delivery  *delivery.Settings
 	rules     []notify.Rule
 	DataDir   string
 	Router    *chi.Mux
@@ -72,6 +74,7 @@ type Deps struct {
 	Pipelines *pipelines.Service
 	CICD      *cicd.Engine
 	Nodes     *swarm.Discovery
+	Delivery  *delivery.Settings
 	DataDir   string
 }
 
@@ -83,7 +86,7 @@ func NewServerFromDeps(d Deps) *Server {
 		Hosts: d.Hosts, Store: d.Store, LogStore: d.LogStore, Auth: d.Auth,
 		Audit: d.Audit, Orgs: d.Orgs, Resolved: d.Resolved, DataDir: d.DataDir,
 		Keys: d.Keys, GitOps: d.GitOps, Secrets: d.Secrets, Updates: d.Updates, Kube: d.Kube, Agents: d.Agents, MFA: d.MFA,
-		Pipelines: d.Pipelines, Nodes: d.Nodes, CICD: d.CICD, Router: chi.NewRouter(),
+		Pipelines: d.Pipelines, Nodes: d.Nodes, CICD: d.CICD, Delivery: d.Delivery, Router: chi.NewRouter(),
 	}
 	s.routes()
 	return s
@@ -120,6 +123,7 @@ func (s *Server) routes() {
 	r.Use(s.readonlyMiddleware)
 	r.Use(s.rbacMiddleware)
 	r.Use(s.scopeMiddleware)
+	r.Use(s.deliveryMiddleware)
 	r.Use(s.auditMiddleware)
 	r.Use(redactLowRolesMiddleware)
 
@@ -129,6 +133,8 @@ func (s *Server) routes() {
 	r.Get("/api/openapi.json", s.openAPISpec)
 	r.Post("/api/client-errors", s.clientErrorLog)
 
+	r.Get("/api/delivery", s.deliveryHandler)
+	r.Put("/api/delivery", s.deliveryHandler)
 	s.cicdRoutes()
 	s.cicdJobRoutes()
 

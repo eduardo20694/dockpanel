@@ -19,6 +19,7 @@ import (
 	"dockerpilot/internal/auth"
 	"dockerpilot/internal/cicd"
 	"dockerpilot/internal/collector"
+	"dockerpilot/internal/delivery"
 	"dockerpilot/internal/discover"
 	"dockerpilot/internal/dockerclient"
 	"dockerpilot/internal/envx"
@@ -165,7 +166,6 @@ func main() {
 		ciSvc.Secrets = secretStore
 		ciSvc.Audit = auditLog
 		ciSvc.Notify = func(severity, title, body string) { _ = notifier.SendSeverity(severity, title, body, nil) }
-		ciSvc.Start(ctx, pipelines.StartOptions{Execute: true, Poll: true})
 	}
 	// On a Swarm manager, every node running the Dockpilot agent becomes a
 	// host by itself (see deploy/swarm).
@@ -243,6 +243,29 @@ func main() {
 			}
 		}
 		cicdEngine.Notify = func(severity, title, body string) { _ = notifier.SendSeverity(severity, title, body, nil) }
+	}
+
+	// Which CI/CD the panel offers (Organização → Entrega). Decided before the
+	// engines start, so nothing of a side that is off runs.
+	deliverySettings := delivery.Open(dataDir, func() delivery.Mode {
+		hasApps := cicdEngine != nil && len(cicdEngine.Store.List("")) > 0
+		hasPipes := false
+		if ciSvc != nil {
+			if list, err := ciSvc.Pipelines(""); err == nil && len(list) > 0 {
+				hasPipes = true
+			} else if repos, err := ciSvc.Repos(""); err == nil && len(repos) > 0 {
+				hasPipes = true
+			}
+		}
+		return delivery.Guess(hasApps, hasPipes)
+	})
+	log.Printf("entrega: %s (%s)", deliverySettings.Current().Mode, deliverySettings.Current().Source)
+	if ciSvc != nil {
+		ciSvc.Enabled = deliverySettings.Pipelines
+		ciSvc.Start(ctx, pipelines.StartOptions{Execute: true, Poll: true})
+	}
+	if cicdEngine != nil {
+		cicdEngine.Enabled = deliverySettings.Apps
 		cicdEngine.Start(ctx)
 	}
 
@@ -250,7 +273,7 @@ func main() {
 		Hosts: pool, Store: st, LogStore: logStore, Auth: authSvc,
 		Audit: auditLog, Orgs: orgs, Resolved: resolvedStore, DataDir: dataDir,
 		Keys: keys, GitOps: gitStore, Secrets: secretStore, Updates: updateSvc, Kube: kubeSet, Agents: agentHub, MFA: mfaStore,
-		Pipelines: ciSvc, Nodes: nodes, CICD: cicdEngine,
+		Pipelines: ciSvc, Nodes: nodes, CICD: cicdEngine, Delivery: deliverySettings,
 	})
 
 	port := os.Getenv("PORT")

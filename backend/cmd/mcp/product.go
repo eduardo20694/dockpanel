@@ -9,6 +9,7 @@ import (
 
 	"dockerpilot/internal/audit"
 	"dockerpilot/internal/cost"
+	"dockerpilot/internal/delivery"
 	"dockerpilot/internal/deploy"
 	"dockerpilot/internal/discover"
 	"dockerpilot/internal/dockerclient"
@@ -27,7 +28,7 @@ import (
 	"github.com/mark3labs/mcp-go/server"
 )
 
-func registerProductTools(s *server.MCPServer, pool *dockerclient.Pool, orgs *org.Store, aud *audit.Log, resolvedStore *resolved.Store, clusters *kube.Set) {
+func registerProductTools(s *server.MCPServer, pool *dockerclient.Pool, orgs *org.Store, aud *audit.Log, resolvedStore *resolved.Store, clusters *kube.Set, deliv *delivery.Settings) {
 	registerWhatBroke(s, pool)
 	registerResolveProblem(s, resolvedStore)
 	registerListEnvironments(s, pool, clusters)
@@ -36,15 +37,31 @@ func registerProductTools(s *server.MCPServer, pool *dockerclient.Pool, orgs *or
 	registerProxies(s, pool)
 	registerAuditTool(s, aud)
 	registerCostTool(s, pool)
-	registerGuidance(s)
+	registerGuidance(s, deliv)
 }
 
-func registerGuidance(s *server.MCPServer) {
+func registerGuidance(s *server.MCPServer, deliv *delivery.Settings) {
 	tool := mcp.NewTool("dockpilot_guidance",
 		mcp.WithDescription("Leia isto quando não souber qual ferramenta Dockpilot usar. Não altera nada. Explica a ordem segura: ambientes, diagnóstico, ship/rollback, segurança, logs, custo. Diferente do Portainer MCP, esta chamada não bloqueia as outras ferramentas."),
 	)
 	s.AddTool(tool, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		return mcp.NewToolResultText(strings.TrimSpace(`
+		// Read on each call: an admin can switch the CI/CD while the agent is connected.
+		return mcp.NewToolResultText(guidanceText(deliv.Current().Mode)), nil
+	})
+}
+
+// guidanceText numbers the steps; the CI/CD ones follow the delivery mode.
+func guidanceText(mode delivery.Mode) string {
+	items := []string{`gitops_*, secrets_*, image_updates, list_templates, create_guest_access e render_report cobrem repo, cofre, imagem, acesso temporário e relatório. container_exec grava o comando. Chave com escopo precisa de host_id e stack.`}
+	if mode.Has(delivery.Apps) {
+		items = append(items, `Apps (CI/CD do push ao ar, o caminho mais curto): list_apps e app_status mostram cada app (repo → build → deploy) e a release no ar; list_runs e run_logs explicam um deploy que falhou; deploy_app, rollback_app, promote_app, apply_config e cancel_run pedem a ação ao painel, que precisa estar rodando com o mesmo DATA_DIR. Rollback sem run volta para a release anterior. promote_app publica na app de destino a mesma imagem de uma release da origem (staging → produção); apply_config sobe a mesma versão com a configuração nova, depois de mudar variáveis ou domínios.`)
+	}
+	if mode.Has(delivery.Pipelines) {
+		items = append(items, `Pipelines (CI/CD com YAML de passos, para quem quer controle fino): git_repos / git_refs / git_commits / git_file / git_compare para ler o código; cicd_pipelines e cicd_run para testar, construir a imagem e fazer o deploy (compose no Docker, stack ou service no Swarm) com rollback automático; cicd_run_status para acompanhar; cicd_approve, cicd_cancel, cicd_retry e cicd_redeploy (voltar a uma versão). cicd_validate checa um .dockpilot.yml; cicd_suggest_pipeline escreve a pipeline a partir do que há no repositório. Com previews ligado, cada pull request ganha um ambiente próprio: cicd_previews lista os links e cicd_preview_remove derruba um.
+   Para DevOps: cicd_wait espera o fim (e já diagnostica se falhar); cicd_diagnose explica uma falha (passo, linhas de erro, causa, flaky, commits desde o último verde); cicd_logs lê o log por passo com grep; cicd_environments mostra o que está no ar em cada alvo e cicd_rollback volta para a versão boa anterior; cicd_metrics dá as 4 métricas DORA, passos lentos e testes flaky; cicd_schedules / cicd_schedule_save / cicd_schedule_delete agendam pipelines por cron; cicd_run aceita vars.`)
+	}
+	var b strings.Builder
+	b.WriteString(strings.TrimSpace(`
 Dockpilot fala com o Docker Engine (socket ou ssh://), sem exigir Portainer.
 Ordem sugerida:
 1. list_environments — escolha host_id. Não invente o id.
@@ -53,13 +70,11 @@ Ordem sugerida:
 4. search_logs — Log Center, não só o tail ao vivo.
 5. Escritas (container_action, create_stack, update_stack, rollback_stack, docker_proxy POST) respeitam DOCKERPILOT_READONLY e devem ser confirmadas pelo operador.
 6. Ambientes suportados: Docker standalone, Docker Swarm e Kubernetes (k8s_* e kubernetes_proxy, que só funciona com DOCKERPILOT_K8S_API; sem isso, diga em vez de improvisar kubectl). Num Swarm, swarm_cluster mostra todos os nodes; cada node com o agente do Dockpilot vira um ambiente (host_id node-<hostname>) para containers, logs e métricas daquele node.
-7. list_audit mostra quem mudou o quê. create_user / create_team exigem papel de admin na API; aqui o processo MCP usa o diretório local.
-8. Apps (CI/CD do push ao ar, o caminho mais curto): list_apps e app_status mostram cada app (repo → build → deploy) e a release no ar; list_runs e run_logs explicam um deploy que falhou; deploy_app, rollback_app, promote_app, apply_config e cancel_run pedem a ação ao painel, que precisa estar rodando com o mesmo DATA_DIR. Rollback sem run volta para a release anterior. promote_app publica na app de destino a mesma imagem de uma release da origem (staging → produção); apply_config sobe a mesma versão com a configuração nova, depois de mudar variáveis ou domínios.
-9. gitops_*, secrets_*, image_updates, list_templates, create_guest_access e render_report cobrem repo, cofre, imagem, acesso temporário e relatório. container_exec grava o comando. Chave com escopo precisa de host_id e stack.
-10. Pipelines (CI/CD com YAML de passos, para quem quer controle fino): git_repos / git_refs / git_commits / git_file / git_compare para ler o código; cicd_pipelines e cicd_run para testar, construir a imagem e fazer o deploy (compose no Docker, stack ou service no Swarm) com rollback automático; cicd_run_status para acompanhar; cicd_approve, cicd_cancel, cicd_retry e cicd_redeploy (voltar a uma versão). cicd_validate checa um .dockpilot.yml; cicd_suggest_pipeline escreve a pipeline a partir do que há no repositório. Com previews ligado, cada pull request ganha um ambiente próprio: cicd_previews lista os links e cicd_preview_remove derruba um.
-   Para DevOps: cicd_wait espera o fim (e já diagnostica se falhar); cicd_diagnose explica uma falha (passo, linhas de erro, causa, flaky, commits desde o último verde); cicd_logs lê o log por passo com grep; cicd_environments mostra o que está no ar em cada alvo e cicd_rollback volta para a versão boa anterior; cicd_metrics dá as 4 métricas DORA, passos lentos e testes flaky; cicd_schedules / cicd_schedule_save / cicd_schedule_delete agendam pipelines por cron; cicd_run aceita vars.
-`)), nil
-	})
+7. list_audit mostra quem mudou o quê. create_user / create_team exigem papel de admin na API; aqui o processo MCP usa o diretório local.`))
+	for i, it := range items {
+		fmt.Fprintf(&b, "\n%d. %s", 8+i, it)
+	}
+	return b.String()
 }
 
 func registerWhatBroke(s *server.MCPServer, pool *dockerclient.Pool) {

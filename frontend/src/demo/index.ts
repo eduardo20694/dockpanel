@@ -698,6 +698,21 @@ const route: Handler = (p, method, url, body) => {
   }
   if (p === '/reports') return { id: 'r1', markdown: `# ${body.title || 'Relatório de atendimento'}\n\n**Incidente:** ${body.incident || 'api em crash loop após o ship 1.4.0'}\n\n**Estado final:** ${body.finalState || 'rollback para 1.3.0, saudável'}\n` }
 
+  // Organização → Entrega: which CI/CD is on. The demo has data in both.
+  if (p === '/delivery') {
+    if (method === 'PUT') {
+      if (!['apps', 'pipelines', 'both'].includes(body.mode)) throw new DemoError(400, 'modo inválido: use apps, pipelines ou both')
+      delivery = { mode: body.mode, source: 'saved', locked: false, updatedAt: new Date().toISOString(), updatedBy: 'demo@dockpilot.dev' }
+      try {
+        sessionStorage.setItem('dockpilot-demo-delivery', JSON.stringify(delivery))
+      } catch {
+        // private mode: the choice lasts until the reload
+      }
+    }
+    const listed = appsRoute('/apps', 'GET', url, {}) as { apps?: unknown[] } | undefined
+    return { ...delivery, apps: listed?.apps?.length || 0, pipelines: pipelines.length }
+  }
+
   // CI/CD: pipelines
   if (p.startsWith('/cicd/')) return cicd(p.slice('/cicd'.length), method, url, body)
   // CI/CD: apps (repo → build → deploy), their runs and the HTTPS proxy
@@ -708,6 +723,18 @@ const route: Handler = (p, method, url, body) => {
 
   return {}
 }
+
+type DemoDelivery = { mode: string; source: string; locked: boolean; updatedAt?: string; updatedBy?: string }
+// Kept for the tab, so a reload shows the mode the visitor picked.
+let delivery: DemoDelivery = (() => {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem('dockpilot-demo-delivery') || 'null')
+    if (saved && ['apps', 'pipelines', 'both'].includes(saved.mode)) return saved as DemoDelivery
+  } catch {
+    // no storage: start from the default
+  }
+  return { mode: 'both', source: 'auto', locked: false }
+})()
 
 function cicd(p: string, method: string, url: URL, body: Body): unknown {
   if (p === '/overview') return overview()

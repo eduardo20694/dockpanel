@@ -13,6 +13,8 @@ export interface NavItem {
   swarm?: boolean
   /** Only when a Kubernetes cluster is configured. */
   kube?: boolean
+  /** Only when this CI/CD is on (Organização → Entrega). */
+  delivery?: 'apps' | 'pipelines'
 }
 
 export interface NavGroup {
@@ -38,10 +40,10 @@ export const navGroups: NavGroup[] = [
     id: 'delivery',
     label: 'Entrega',
     items: [
-      { to: '/apps', label: 'Apps', icon: IconRocket },
-      { to: '/deploys', label: 'Deploys', icon: IconHistory },
-      { to: '/cicd', label: 'Pipelines', icon: IconGitBranch },
-      { to: '/git', label: 'Repositórios', icon: IconRepo },
+      { to: '/apps', label: 'Apps', icon: IconRocket, delivery: 'apps' },
+      { to: '/deploys', label: 'Deploys', icon: IconHistory, delivery: 'apps' },
+      { to: '/cicd', label: 'Pipelines', icon: IconGitBranch, delivery: 'pipelines' },
+      { to: '/git', label: 'Repositórios', icon: IconRepo, delivery: 'pipelines' },
       { to: '/deploy', label: 'Compose', icon: IconCompose },
       { to: '/stacks', label: 'Stacks', icon: IconLayers },
       { to: '/swarm', label: 'Swarm', icon: IconSwarm, swarm: true },

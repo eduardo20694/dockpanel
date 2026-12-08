@@ -32,6 +32,9 @@ type Service struct {
 	// PublicURL is the panel's address, for links in commit statuses.
 	PublicURL string
 	Workers   int
+	// Enabled says whether the Pipelines are on (the panel's delivery mode).
+	// Off, nothing new starts: no run, push, poll or schedule. nil is on.
+	Enabled func() bool
 
 	proc   string
 	mu     sync.Mutex
@@ -377,7 +380,15 @@ func configCandidates(path string) []string {
 
 // Enqueue queues a run. Automatic triggers (webhook, poll) skip a commit
 // that already has an active run of the same pipeline.
+// ErrOff is returned while the Pipelines are turned off.
+var ErrOff = errors.New("as pipelines estão desligadas: um admin liga em Organização → Entrega")
+
+func (s *Service) on() bool { return s.Enabled == nil || s.Enabled() }
+
 func (s *Service) Enqueue(orgID string, t Trigger) (Run, bool, error) {
+	if !s.on() {
+		return Run{}, false, ErrOff
+	}
 	if envx.ReadOnly() {
 		return Run{}, false, errors.New("modo somente leitura (DOCKERPILOT_READONLY)")
 	}
@@ -725,6 +736,9 @@ type WebhookResult struct {
 // Webhook verifies and handles a delivery for one repository.
 func (s *Service) Webhook(repoID string, h http.Header, body []byte) (WebhookResult, error) {
 	res := WebhookResult{Queued: []string{}}
+	if !s.on() {
+		return res, ErrOff
+	}
 	r, err := s.st.Repo("", repoID)
 	if err != nil {
 		return res, ErrNotFound
@@ -819,7 +833,7 @@ func (s *Service) pollLoop(ctx context.Context) {
 }
 
 func (s *Service) pollOnce(ctx context.Context) {
-	if envx.ReadOnly() {
+	if envx.ReadOnly() || !s.on() {
 		return
 	}
 	c, err := s.st.load()

@@ -61,6 +61,10 @@ type Engine struct {
 	// MonitorHTTP makes the probes; nil uses a client that does not follow
 	// redirects.
 	MonitorHTTP *http.Client
+	// Enabled says whether the Apps are on (the panel's delivery mode). Off,
+	// nothing new starts: no deploy, job or probe; the containers keep
+	// running and a run under way finishes. nil is on.
+	Enabled func() bool
 
 	mu     sync.Mutex
 	queues map[string]*appQueue
@@ -261,9 +265,17 @@ func imageRepo(ref string) string {
 	return strings.ToLower(ref)
 }
 
+// ErrOff is returned while the Apps are turned off.
+var ErrOff = errors.New("as apps estão desligadas: um admin liga em Organização → Entrega")
+
+func (e *Engine) on() bool { return e.Enabled == nil || e.Enabled() }
+
 // Trigger queues a run for app id.
 func (e *Engine) Trigger(appID string, t Trigger) (*Run, error) {
 	e.init()
+	if !e.on() {
+		return nil, ErrOff
+	}
 	a, err := e.Store.Get("", appID)
 	if err != nil {
 		return nil, err

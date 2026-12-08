@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api } from '../api/client'
 import type { CIOverview } from '../api/pipelineTypes'
+import { cicd as appsApi, type Run as AppRun } from '../api/cicd'
+import { useDelivery } from '../context/DeliveryContext'
 import { useHost } from '../context/HostContext'
 import { BackendError, LoadingState } from '../components/BackendState'
 import { PageShell, PageInner, MetricCard, Card, Section } from '../components/ui'
@@ -18,6 +20,8 @@ export default function Dashboard() {
   const [security, setSecurity] = useState<any>(null)
   const [hostInfo, setHostInfo] = useState<any>(null)
   const [ci, setCi] = useState<CIOverview | null>(null)
+  const [appRuns, setAppRuns] = useState<AppRun[] | null>(null)
+  const delivery = useDelivery()
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const firstLoad = useRef(true)
@@ -29,12 +33,20 @@ export default function Dashboard() {
   const load = useCallback(() => {
     const spin = firstLoad.current
     if (spin) setLoading(true)
-    Promise.all([api.executive.summary(), api.security.audit(), api.system.info().catch(() => null), api.cicd.overview().catch(() => null)])
-      .then(([exec, sec, infoRes, ciRes]) => {
+    Promise.all([
+      api.executive.summary(),
+      api.security.audit(),
+      api.system.info().catch(() => null),
+      // Only the CI/CD that is on: the other one answers 409.
+      delivery.pipelines ? api.cicd.overview().catch(() => null) : null,
+      delivery.apps ? appsApi.allRuns(50).catch(() => null) : null,
+    ])
+      .then(([exec, sec, infoRes, ciRes, appRes]) => {
         setData(exec)
         setSecurity(sec)
         setHostInfo(infoRes?.info || infoRes)
         setCi(ciRes && typeof ciRes.runs24h === 'number' ? ciRes : null)
+        setAppRuns(appRes && Array.isArray(appRes.runs) ? appRes.runs : null)
         setError(null)
       })
       .catch((e: Error) => setError(e.message))
@@ -44,7 +56,7 @@ export default function Dashboard() {
           firstLoad.current = false
         }
       })
-  }, [])
+  }, [delivery.apps, delivery.pipelines])
 
   usePoll(load, [hostId, load])
 
@@ -80,7 +92,7 @@ export default function Dashboard() {
                 {critical > 0 ? (
                   <Link to="/broke" className="btn-primary"><IconZap size={15} />O que quebrou?</Link>
                 ) : (
-                  <Link to="/cicd" className="btn-primary"><IconGitBranch size={15} />Entregas</Link>
+                  <Link to={delivery.pipelines ? '/cicd' : '/apps'} className="btn-primary"><IconGitBranch size={15} />Entregas</Link>
                 )}
                 <Link to="/containers" className="btn-outline">Containers</Link>
                 <Link to="/security" className="btn-ghost">Auditoria de segurança</Link>
@@ -137,7 +149,7 @@ export default function Dashboard() {
             </Section>
 
             {ci && (
-              <Section title="Entregas" action={<Link to="/cicd" className="text-xs font-semibold text-text-faint hover:text-text">Abrir pipelines</Link>}>
+              <Section title={delivery.apps && appRuns ? 'Pipelines' : 'Entregas'} action={<Link to="/cicd" className="text-xs font-semibold text-text-faint hover:text-text">Abrir pipelines</Link>}>
                 <Card className="overflow-hidden">
                   <div className="grid grid-cols-3 divide-x divide-border-subtle border-b border-border-subtle">
                     <MiniStat label="Execuções 24h" value={ci.runs24h} />
@@ -164,6 +176,8 @@ export default function Dashboard() {
                 </Card>
               </Section>
             )}
+
+            {appRuns && <AppDeliveries runs={appRuns} title={ci ? 'Apps' : 'Entregas'} />}
           </div>
 
           <div className="lg:col-span-2">
@@ -264,6 +278,43 @@ function HealthRing({ score, tone, critical, warning }: { score: number; tone: '
         </div>
       </div>
     </div>
+  )
+}
+
+function AppDeliveries({ runs, title }: { runs: AppRun[]; title: string }) {
+  const since = Date.now() - 24 * 3600 * 1000
+  const day = runs.filter((r) => new Date(r.createdAt).getTime() >= since)
+  const finished = day.filter((r) => r.status === 'success' || r.status === 'failed')
+  const ok = finished.filter((r) => r.status === 'success').length
+  const rate = finished.length ? ok / finished.length : 0
+  const deploys = day.filter((r) => r.status === 'success' && !r.preview).length
+  return (
+    <Section title={title} action={<Link to="/deploys" className="text-xs font-semibold text-text-faint hover:text-text">Abrir deploys</Link>}>
+      <Card className="overflow-hidden">
+        <div className="grid grid-cols-3 divide-x divide-border-subtle border-b border-border-subtle">
+          <MiniStat label="Deploys 24h" value={day.length} />
+          <MiniStat label="Sucesso" value={finished.length ? `${Math.round(rate * 100)}%` : '—'} tone={finished.length && rate < 0.8 ? 'warn' : 'ok'} />
+          <MiniStat label="No ar 24h" value={deploys} />
+        </div>
+        {runs.slice(0, 4).map((r) => (
+          <Link key={r.id} to={`/runs/${r.id}`} className="list-item group">
+            <div className="flex items-center gap-3.5 min-w-0">
+              <StatusGlyph status={r.status} size="sm" />
+              <div className="min-w-0">
+                <div className="text-[13px] font-semibold text-text truncate">{r.app} <span className="text-text-faint font-normal">#{r.number}</span></div>
+                <div className="text-xs text-text-faint truncate">{r.message || (r.rollbackOf ? 'Rollback' : 'Deploy manual')}{r.branch ? ` · ${r.branch}` : ''}</div>
+              </div>
+            </div>
+            <span className="text-xs text-text-faint whitespace-nowrap">{ago(r.createdAt)}</span>
+          </Link>
+        ))}
+        {runs.length === 0 && (
+          <div className="px-6 py-8 text-center text-sm text-text-muted">
+            Nenhum deploy ainda. <Link to="/apps/new" className="link">Criar uma app</Link>
+          </div>
+        )}
+      </Card>
+    </Section>
   )
 }
 

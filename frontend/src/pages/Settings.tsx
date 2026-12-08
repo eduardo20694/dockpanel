@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { api, type DirectoryUser } from '../api/client'
 import { BackendError, LoadingState } from '../components/BackendState'
 import { PageShell, PageInner, PageHeader, Card, Btn, EmptyState, Section } from '../components/ui'
+import DeliveryChooser from '../components/DeliveryChooser'
 
 export default function Settings() {
   const [orgName, setOrgName] = useState('Organização')
@@ -84,7 +85,7 @@ export default function Settings() {
         <PageHeader
           large
           title="Organização"
-          description="Papéis, times, SSO e o rastro de quem alterou a infraestrutura. O admin de ambiente continua sendo a conta de emergência."
+          description="Papéis, times, SSO, a entrega (CI/CD) e o rastro de quem alterou a infraestrutura. O admin de ambiente continua sendo a conta de emergência."
           badge={<span className={readOnly ? 'badge-warning' : 'badge-ok'}>{readOnly ? 'somente leitura' : 'escrita liberada'}</span>}
         />
 
@@ -105,6 +106,8 @@ export default function Settings() {
             <div className="text-lg font-medium tabular-nums">{cost}</div>
           </Card>
         </div>
+
+        <DeliveryChooser />
 
         <Section title="Pessoas">
           {users.length === 0 ? (

@@ -12,6 +12,7 @@ import (
 	"dockerpilot/internal/apikey"
 	"dockerpilot/internal/audit"
 	"dockerpilot/internal/cicd"
+	"dockerpilot/internal/delivery"
 	"dockerpilot/internal/deploy"
 	"dockerpilot/internal/discover"
 	"dockerpilot/internal/dockerclient"
@@ -89,6 +90,30 @@ func main() {
 		ci = nil
 	} else {
 		ci.Secrets, ci.Audit = sec, aud
+	}
+
+	// The same choice the panel makes (Organização → Entrega), from the same file.
+	deliverySettings := delivery.Open(dataDir, func() delivery.Mode {
+		hasApps := false
+		var seal cicd.Sealer
+		if sec != nil {
+			seal = sec
+		}
+		if st, err := cicd.OpenSnapshot(cicdDir(), seal); err == nil {
+			hasApps = len(st.List("")) > 0
+		}
+		hasPipes := false
+		if ci != nil {
+			if list, err := ci.Pipelines(""); err == nil && len(list) > 0 {
+				hasPipes = true
+			} else if repos, err := ci.Repos(""); err == nil && len(repos) > 0 {
+				hasPipes = true
+			}
+		}
+		return delivery.Guess(hasApps, hasPipes)
+	})
+	if ci != nil {
+		ci.Enabled = deliverySettings.Pipelines
 		// The panel runs the pipelines. Only an MCP-only setup executes here,
 		// a few seconds behind, so a running panel always claims first.
 		if envx.Get("CI_EXECUTOR") == "1" {
@@ -96,7 +121,7 @@ func main() {
 		}
 	}
 
-	s := buildMCP(pool, orgs, aud, resolvedStore, Services{Pipelines: ci, Git: gitStore, Secrets: sec, Updates: upd, Keys: keys, Kube: kubeSet})
+	s := buildMCP(pool, orgs, aud, resolvedStore, Services{Pipelines: ci, Git: gitStore, Secrets: sec, Updates: upd, Keys: keys, Kube: kubeSet, Delivery: deliverySettings})
 
 	if addr := strings.TrimSpace(envx.Get("MCP_ADDR")); addr != "" {
 		if err := serveHTTP(addr, s, dataDir, aud); err != nil {
@@ -109,10 +134,29 @@ func main() {
 	}
 }
 
+// mcpInstructions tells the agent what this panel offers; the CI/CD part
+// follows the delivery mode, so an agent never reaches for tools that are off.
+func mcpInstructions(mode delivery.Mode) string {
+	parts := []string{"Dockpilot opera o Docker Engine (socket ou ssh://) sem exigir Portainer. Leia dockpilot_guidance se hesitar. Prefira ferramentas de leitura antes de escrever. DOCKERPILOT_READONLY bloqueia escritas de propósito. Não invente host_id: chame list_environments. Para 'o que quebrou' use what_broke. Stacks: create_stack, update_stack e rollback_stack (no Swarm, o compose decide o node com deploy.placement)."}
+	if mode.Has(delivery.Apps) {
+		parts = append(parts, "CI/CD por Apps (repo → build → deploy): list_apps, list_runs, run_logs, deploy_app, rollback_app, promote_app (staging → produção, sem rebuild), apply_config (aplica variáveis sem rebuild).")
+	}
+	if mode.Has(delivery.Pipelines) {
+		parts = append(parts, "CI/CD por Pipelines (YAML com passos, deploy em compose, stack ou serviço do Swarm, previews, agendamentos e métricas DORA): cicd_pipelines, cicd_run, cicd_wait, cicd_diagnose, cicd_metrics; git: git_repos, git_commits, git_file.")
+	}
+	parts = append(parts, "Ambientes: Docker standalone, Docker Swarm (swarm_cluster lista os nodes) e Kubernetes; kubernetes_proxy só existe se DOCKERPILOT_K8S_API estiver definido.")
+	return strings.Join(parts, " ")
+}
+
 func buildMCP(pool *dockerclient.Pool, orgs *org.Store, aud *audit.Log, resolvedStore *resolved.Store, svc Services) *server.MCPServer {
+	// Both CI/CDs are registered; the one turned off in Organização → Entrega
+	// is left out of tools/list and refused on call, read live, so a switch
+	// reaches agents that are already connected (stdio and HTTP alike).
 	s := server.NewMCPServer("dockpilot", "1.1.0",
-		server.WithInstructions("Dockpilot opera o Docker Engine (socket ou ssh://) sem exigir Portainer. Leia dockpilot_guidance se hesitar. Prefira ferramentas de leitura antes de escrever. DOCKERPILOT_READONLY bloqueia escritas de propósito. Não invente host_id: chame list_environments. Para 'o que quebrou' use what_broke. Apps com CI/CD (repo → build → deploy): list_apps, list_runs, run_logs, deploy_app, rollback_app, promote_app (staging → produção, sem rebuild), apply_config (aplica variáveis sem rebuild). Pipelines YAML com passos, previews, agendamentos e métricas DORA: cicd_pipelines, cicd_run, cicd_wait, cicd_diagnose, cicd_metrics; git: git_repos, git_commits, git_file. Ambientes: Docker standalone, Docker Swarm (swarm_cluster lista os nodes) e Kubernetes; kubernetes_proxy só existe se DOCKERPILOT_K8S_API estiver definido."),
+		server.WithInstructions(mcpInstructions(svc.Delivery.Current().Mode)),
 		server.WithToolHandlerMiddleware(toolGate(aud, pool)),
+		server.WithToolHandlerMiddleware(deliveryGate(svc.Delivery)),
+		server.WithToolFilter(deliveryFilter(svc.Delivery)),
 	)
 
 	registerListContainers(s, pool)
@@ -134,7 +178,7 @@ func buildMCP(pool *dockerclient.Pool, orgs *org.Store, aud *audit.Log, resolved
 	registerSecurityAuditTool(s, pool)
 	registerDeepDriftTool(s, pool)
 	registerSearchLogs(s)
-	registerProductTools(s, pool, orgs, aud, resolvedStore, svc.Kube)
+	registerProductTools(s, pool, orgs, aud, resolvedStore, svc.Kube, svc.Delivery)
 	registerCoverageTools(s, pool)
 	registerPlatformTools(s, pool, aud, svc)
 	registerPipelineTools(s, svc.Pipelines)

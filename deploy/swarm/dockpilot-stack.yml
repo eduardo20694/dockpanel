@@ -45,6 +45,8 @@ services:
       DOCKPANEL_ADMIN_NAME: ${DOCKPANEL_ADMIN_NAME:-Administrador}
       DOCKPANEL_SECRETS_KEY: ${DOCKPANEL_SECRETS_KEY:-}
       DOCKERPILOT_PUBLIC_URL: ${DOCKERPILOT_PUBLIC_URL:-}
+      # apps, pipelines ou both. Vazio: um admin escolhe em Organização → Entrega.
+      DOCKERPILOT_DELIVERY: ${DOCKERPILOT_DELIVERY:-}
       DOCKERPILOT_SWARM_AGENT: ${DOCKPILOT_STACK:-dockpilot}_agent
       DOCKERPILOT_SWARM_AGENT_NETWORK: ${DOCKPILOT_STACK:-dockpilot}_agentnet
       DOCKERPILOT_AGENT_KEY_FILE: /run/secrets/dockpilot_agent_key

@@ -9,6 +9,7 @@ import (
 
 	"dockerpilot/internal/apikey"
 	"dockerpilot/internal/audit"
+	"dockerpilot/internal/delivery"
 	"dockerpilot/internal/dockerclient"
 	"dockerpilot/internal/gitops"
 	"dockerpilot/internal/kube"
@@ -31,6 +32,8 @@ type Services struct {
 	Updates   *updates.Service
 	Keys      *apikey.Store
 	Kube      *kube.Set
+	// Delivery decides which CI/CD gets tools; nil offers both.
+	Delivery *delivery.Settings
 }
 
 func registerPlatformTools(s *server.MCPServer, pool *dockerclient.Pool, aud *audit.Log, svc Services) {

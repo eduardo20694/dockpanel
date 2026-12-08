@@ -313,6 +313,9 @@ func (e *Engine) monitorLoop(ctx context.Context) {
 // probeDue starts the probes whose turn came, a few at a time.
 func (e *Engine) probeDue(ctx context.Context, now time.Time) {
 	e.init()
+	if !e.on() {
+		return
+	}
 	apps := e.Store.MonitoredApps()
 	every := e.MonitorInterval()
 	keep := make(map[string]bool, len(apps))

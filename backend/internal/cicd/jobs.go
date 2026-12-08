@@ -175,6 +175,10 @@ func (e *Engine) tickJobs(now time.Time) {
 	}
 	e.lastTick = cur
 	e.mu.Unlock()
+	// Off, the minutes go by without catching up when it comes back on.
+	if !e.on() {
+		return
+	}
 	apps := e.Store.AppsWithJobs()
 	for m := from; !m.After(cur); m = m.Add(time.Minute) {
 		for _, a := range apps {
@@ -231,6 +235,9 @@ func (e *Engine) RunJob(appID, jobID, actor string) (*JobRun, error) {
 // startJob starts an execution of j in the background. A scheduled start
 // that cannot happen is counted on the history instead of failing loudly.
 func (e *Engine) startJob(a *App, j Job, trigger, actor string) (*JobRun, error) {
+	if !e.on() {
+		return nil, ErrOff
+	}
 	why := ""
 	switch {
 	case a.Current == nil || a.Current.Image == "":

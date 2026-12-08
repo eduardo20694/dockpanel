@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { NavLink, useLocation } from 'react-router-dom'
+import { useDelivery } from '../context/DeliveryContext'
 import { useHost } from '../context/HostContext'
 import { useNav } from '../context/NavContext'
 import { useAuth } from '../context/AuthContext'
@@ -49,7 +50,9 @@ export default function Sidebar() {
   const manager = hosts.some((h) => h.kind === 'swarm' && h.role === 'manager') || (hostKind === 'swarm' && hostRole === 'manager')
 
   const kube = hosts.some((h) => h.kind === 'kubernetes' || h.kind === 'k8s')
-  const visible = (items: NavItem[]) => items.filter((it) => (!it.swarm || manager) && (!it.kube || kube))
+  const delivery = useDelivery()
+  const visible = (items: NavItem[]) =>
+    items.filter((it) => (!it.swarm || manager) && (!it.kube || kube) && (!it.delivery || delivery[it.delivery]))
 
   // Keep the current screen in view. Runs again when the Swarm entry appears,
   // since it shifts everything below it once the host list arrives.
@@ -58,7 +61,7 @@ export default function Sidebar() {
       document.querySelectorAll('.sidebar .nav-item-active').forEach((el) => el.scrollIntoView({ block: 'nearest' })),
     )
     return () => cancelAnimationFrame(id)
-  }, [location.pathname, manager, kube])
+  }, [location.pathname, manager, kube, delivery.apps, delivery.pipelines])
 
   const panel = (
     <div className="sidebar">

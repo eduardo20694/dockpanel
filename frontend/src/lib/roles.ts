@@ -9,3 +9,10 @@ export function useCanOperate() {
   if (!authEnabled) return true
   return (rank[(user?.role || '').toLowerCase()] || 0) >= rank.operator
 }
+
+/** Admins change instance-wide settings (Organização → Entrega, people, agents). */
+export function useIsAdmin() {
+  const { user, authEnabled } = useAuth()
+  if (!authEnabled) return true
+  return (user?.role || '').toLowerCase() === 'admin'
+}

@@ -78,7 +78,8 @@ func (s *Service) pipeLockPath(pipelineID string) string {
 
 // dispatch claims queued runs, oldest first, one per pipeline at a time.
 func (s *Service) dispatch(ctx context.Context, delay time.Duration) {
-	if s.activeCount() >= s.Workers {
+	// Turned off, queued runs wait; the ones under way finish.
+	if !s.on() || s.activeCount() >= s.Workers {
 		return
 	}
 	runs := s.st.allRuns()

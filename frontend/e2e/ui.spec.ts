@@ -9,6 +9,7 @@ async function mockApi(page: Page, opts?: { anonymous?: boolean }) {
   let ciApproved = false
   let previewRemoved = false
   let ciRolledBack = false
+  let deliveryMode = 'both'
   const gitStatus = () => ({
     enabled: gitEnabled,
     pollSeconds: 300,
@@ -34,6 +35,10 @@ async function mockApi(page: Page, opts?: { anonymous?: boolean }) {
       return json({ user: { id: 'admin', email: 'ana@org.dev', name: 'Ana Costa', role: 'admin', orgId: 'default' } })
     }
     if (p.endsWith('/auth/logout')) return json({ ok: true })
+    if (p === '/api/delivery') {
+      if (method === 'PUT') deliveryMode = route.request().postDataJSON().mode
+      return json({ mode: deliveryMode, source: method === 'PUT' ? 'saved' : 'auto', locked: false, apps: 2, pipelines: 1, updatedBy: method === 'PUT' ? 'ana@org.dev' : undefined })
+    }
     if (p.endsWith('/hosts')) {
       return json({ defaultHost: 'prod', hosts: [
         { id: 'prod', label: 'Produção', dockerHost: '', kind: 'docker', detectedKind: 'docker', status: 'online', detail: 'Docker sem Swarm ativo.', capabilities: ['containers', 'compose', 'imagens'] },
@@ -442,6 +447,31 @@ test('login e entrada', async ({ page }) => {
   await page.getByLabel('Senha').fill('secret-pass')
   await page.getByRole('button', { name: 'Entrar' }).click()
   await expect(page.getByRole('heading', { name: 'Produção' })).toBeVisible()
+})
+
+test('entrega: o admin escolhe só as apps e as pipelines somem do painel', async ({ page }) => {
+  await mockApi(page)
+  await page.goto('/settings#entrega')
+  const group = page.getByRole('group', { name: /Qual CI\/CD este painel oferece/ })
+  await expect(group).toBeVisible()
+  await expect(group.getByRole('radio', { name: /As duas/ })).toBeChecked()
+  const nav = page.getByRole('navigation', { name: 'Navegação' })
+  await expect(nav.getByRole('link', { name: 'Pipelines', exact: true })).toBeVisible()
+
+  await group.getByText('Apps', { exact: true }).click()
+  await expect(group.getByRole('radio', { name: /^Apps/ })).toBeChecked()
+  await expect(page.getByRole('note')).toContainText('1 pipeline(s) param de rodar')
+  await page.getByRole('button', { name: 'Salvar entrega' }).click()
+  await expect(page.getByText('Entrega salva: Apps.')).toBeVisible()
+  await expect(nav.getByRole('link', { name: 'Pipelines', exact: true })).toHaveCount(0)
+  await expect(nav.getByRole('link', { name: 'Apps', exact: true })).toBeVisible()
+
+  // A bookmark to a screen of the CI/CD that is off explains what happened.
+  await page.goto('/cicd')
+  await expect(page.getByRole('heading', { name: 'As pipelines estão desligadas neste painel' })).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Abrir Apps' })).toBeVisible()
+  await page.getByRole('link', { name: 'Escolher a entrega' }).click()
+  await expect(page).toHaveURL(/\/settings#entrega$/)
 })
 
 test('tema segue o sistema, persiste e troca pela paleta', async ({ page }) => {

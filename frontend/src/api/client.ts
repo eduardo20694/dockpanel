@@ -40,6 +40,21 @@ function isAllHosts() {
   return selectedHost() === 'all'
 }
 
+/** Which CI/CD the panel offers (Organização → Entrega). */
+export type DeliveryMode = 'apps' | 'pipelines' | 'both'
+
+export interface DeliveryState {
+  mode: DeliveryMode
+  /** env: DOCKERPILOT_DELIVERY (locked) · saved: chosen here · auto: guessed from the data */
+  source: 'env' | 'saved' | 'auto'
+  locked: boolean
+  updatedAt?: string
+  updatedBy?: string
+  /** How many apps and pipelines exist, whatever the mode. */
+  apps: number
+  pipelines: number
+}
+
 export const api = {
   auth: {
     config: () => request<{ enabled: boolean; open?: boolean }>('/auth/config'),
@@ -83,6 +98,10 @@ export const api = {
     broke: (namespace?: string) => request<{ problems: { namespace: string; pod: string; reason: string; severity: string }[] }>(`/k8s/broke${namespace ? `?namespace=${encodeURIComponent(namespace)}` : ''}`),
     scale: (body: { kind: string; namespace: string; name: string; replicas: number }) => request('/k8s/scale', { method: 'POST', body: JSON.stringify(body) }),
     rollout: (body: { kind: string; namespace: string; name: string }) => request('/k8s/rollout', { method: 'POST', body: JSON.stringify(body) }),
+  },
+  delivery: {
+    get: () => request<DeliveryState>('/delivery'),
+    set: (mode: DeliveryMode) => request<DeliveryState>('/delivery', { method: 'PUT', body: JSON.stringify({ mode }) }),
   },
   hosts: {
     list: () => request<{ defaultHost: string; hosts: { id: string; label: string; dockerHost: string; kind?: string; detectedKind?: string; role?: string; status?: string; detail?: string; capabilities?: string[] }[] }>('/hosts'),
