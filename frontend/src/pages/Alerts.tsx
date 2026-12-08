@@ -25,7 +25,7 @@ export default function Alerts() {
   }, [load])
 
   if (loading) return <LoadingState label="Carregando alertas…" />
-  if (error && !history.length) return <BackendError message={error} />
+  if (error && !history.length) return <BackendError page message={error} />
 
   return (
     <PageShell>

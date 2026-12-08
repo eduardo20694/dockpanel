@@ -78,7 +78,7 @@ export default function PromotePanel({ app, run, onClose, onDone }: { app: App; 
           Fechar
         </button>
       </div>
-      {error && <div className="alert alert-danger">{error}</div>}
+      {error && <div role="alert" className="alert alert-danger">{error}</div>}
       {apps === null && !error && <div className="text-sm text-text-muted">Carregando as apps…</div>}
       {apps !== null && options.length === 0 && (
         <div className="text-sm text-text-muted">

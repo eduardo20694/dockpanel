@@ -118,7 +118,7 @@ export default function Swarm() {
           }
           action={cluster?.enabled ? <Btn label={scanning ? 'Procurando…' : 'Procurar nodes agora'} icon={<IconSync size={15} />} onClick={scan} disabled={scanning} /> : undefined}
         />
-        {error && <div className="alert-danger mb-6">{error}</div>}
+        {error && <div role="alert" className="alert-danger mb-6">{error}</div>}
         {cluster?.error && <div className="alert-warning mb-6"><span>Descoberta: {cluster.error}</span></div>}
 
         {cluster && !cluster.manager && (

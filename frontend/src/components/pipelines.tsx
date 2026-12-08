@@ -1,4 +1,4 @@
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import type { CIRun } from '../api/pipelineTypes'
 import { ago, duration, elapsed, refLabel, runStatusLabel, runTone, shortSha, stepStatusLabel, triggerLabel } from '../lib/pipelines'
 
@@ -16,7 +16,10 @@ export function RunStatusPill({ status, step }: { status: string; step?: boolean
 export function StatusGlyph({ status, size = 'md' }: { status: string; size?: 'sm' | 'md' }) {
   const tone = runTone(status)
   const s = size === 'sm' ? 'w-5 h-5' : 'w-7 h-7'
+  // The icon is drawn for the eye; screen readers get the status in words.
   return (
+    <>
+    <span className="sr-only">{runStatusLabel[status] || stepStatusLabel[status] || status}</span>
     <span className={`glyph glyph-${tone} ${s}`} aria-hidden>
       {tone === 'ok' && (
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6"><path d="M5 12.5l4.5 4.5L19 7.5" strokeLinecap="round" strokeLinejoin="round" /></svg>
@@ -32,6 +35,7 @@ export function StatusGlyph({ status, size = 'md' }: { status: string; size?: 's
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4"><path d="M7 12h10" strokeLinecap="round" /></svg>
       )}
     </span>
+    </>
   )
 }
 
@@ -42,7 +46,7 @@ export function RunsTable({ runs, showPipeline = true, empty = 'Nenhuma execuç�
       <table className="data-table">
         <thead>
           <tr>
-            <th className="w-10" />
+            <th className="w-10"><span className="sr-only">Status</span></th>
             {showPipeline && <th>Pipeline</th>}
             <th>Commit</th>
             <th>Ref</th>
@@ -62,7 +66,11 @@ export function RunsTable({ runs, showPipeline = true, empty = 'Nenhuma execuç�
                 </td>
               )}
               <td className="max-w-[320px]">
-                <div className="truncate text-text">{r.commitMessage || (r.deployOnly ? 'Redeploy' : 'Execução manual')}</div>
+                {/* The row opens on click; the link makes it reachable by keyboard too. */}
+                <Link to={`/cicd/runs/${r.id}`} className="block truncate text-text hover:underline focus-ring rounded" onClick={(e) => e.stopPropagation()}>
+                  {r.commitMessage || (r.deployOnly ? 'Redeploy' : 'Execução manual')}
+                  {!showPipeline && <span className="sr-only"> · execução #{r.number}</span>}
+                </Link>
                 <div className="text-xs text-text-faint font-mono">{shortSha(r.commit)}{r.author ? ` · ${r.author}` : ''}</div>
               </td>
               <td><span className="ref-chip">{refLabel(r)}</span></td>

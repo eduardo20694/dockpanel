@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { NavLink, useLocation } from 'react-router-dom'
 import { useDelivery } from '../context/DeliveryContext'
 import { useHost } from '../context/HostContext'
@@ -8,6 +8,7 @@ import { useCommandPalette } from './CommandPalette'
 import { navGroups, isActivePath, type NavItem } from '../lib/nav'
 import { prefGet, prefSet } from '../lib/prefs'
 import { IconChevron, IconClose, IconLogout, IconSearch } from './icons'
+import { useDialogFocus } from '../lib/useDialogFocus'
 
 export function BrandMark({ size = 36 }: { size?: number }) {
   return (
@@ -54,11 +55,29 @@ export default function Sidebar() {
   const visible = (items: NavItem[]) =>
     items.filter((it) => (!it.swarm || manager) && (!it.kube || kube) && (!it.delivery || delivery[it.delivery]))
 
+  // The closed drawer stays in the page for its slide animation: inert keeps
+  // its links out of Tab and of screen readers until it opens.
+  const drawer = useRef<HTMLDivElement>(null)
+  const drawerPanel = useRef<HTMLElement>(null)
+  useEffect(() => {
+    drawer.current?.toggleAttribute('inert', !open)
+  }, [open])
+  useDialogFocus(drawerPanel, close, open)
+
   // Keep the current screen in view. Runs again when the Swarm entry appears,
   // since it shifts everything below it once the host list arrives.
   useEffect(() => {
+    // Scrolls the menu itself: scrollIntoView would also move where Chrome
+    // starts the next Tab, and the first Tab would skip "Pular para o conteúdo".
     const id = requestAnimationFrame(() =>
-      document.querySelectorAll('.sidebar .nav-item-active').forEach((el) => el.scrollIntoView({ block: 'nearest' })),
+      document.querySelectorAll<HTMLElement>('.sidebar .nav-item-active').forEach((el) => {
+        const nav = el.closest('nav')
+        if (!nav) return
+        const box = nav.getBoundingClientRect()
+        const r = el.getBoundingClientRect()
+        if (r.top < box.top) nav.scrollTop -= box.top - r.top
+        else if (r.bottom > box.bottom) nav.scrollTop += r.bottom - box.bottom
+      }),
     )
     return () => cancelAnimationFrame(id)
   }, [location.pathname, manager, kube, delivery.apps, delivery.pipelines])
@@ -152,11 +171,15 @@ export default function Sidebar() {
       <aside className="hidden lg:block w-[264px] shrink-0 h-full">{panel}</aside>
 
       <div
+        ref={drawer}
         className={`fixed inset-0 z-40 lg:hidden transition-opacity duration-200 ${open ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'}`}
-        aria-hidden={!open}
       >
-        <div className="absolute inset-0 modal-backdrop" onClick={close} />
+        <div className="absolute inset-0 modal-backdrop" onClick={close} aria-hidden />
         <aside
+          ref={drawerPanel}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Menu"
           className={`absolute inset-y-0 left-0 w-[min(288px,88vw)] shadow-elevated transition-transform duration-300 ease-out ${open ? 'translate-x-0' : '-translate-x-full'}`}
         >
           {panel}

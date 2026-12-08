@@ -5,6 +5,7 @@ import { api } from '../api/client'
 import type { NetworkInspect } from '../types'
 import { BackendError, LoadingState } from '../components/BackendState'
 import { usePoll } from '../lib/usePoll'
+import { useDialogFocus } from '../lib/useDialogFocus'
 
 export default function NetworkDetailModal({
   networkId,
@@ -40,13 +41,8 @@ export default function NetworkDetailModal({
 
   usePoll(load, [networkId, load])
 
-  useEffect(() => {
-    function onKey(e: KeyboardEvent) {
-      if (e.key === 'Escape') onClose()
-    }
-    document.addEventListener('keydown', onKey)
-    return () => document.removeEventListener('keydown', onKey)
-  }, [onClose])
+  const panel = useRef<HTMLDivElement>(null)
+  useDialogFocus(panel, onClose)
 
   const containers = Object.entries(data?.Containers || {}).map(([id, c]) => ({
     id,
@@ -61,12 +57,16 @@ export default function NetworkDetailModal({
   return createPortal(
     <div className="fixed inset-0 modal-backdrop backdrop-blur-md flex items-center justify-center z-50 p-4 sm:p-6 animate-fade-in" onClick={onClose}>
       <div
+        ref={panel}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="network-detail-title"
         className="card-bordered w-full max-w-3xl max-h-[90vh] flex flex-col shadow-elevated overflow-hidden ring-1 ring-accent-border/30"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between px-5 py-4 border-b border-border bg-panel2 shrink-0">
           <div className="min-w-0">
-            <div className="font-display font-semibold text-text truncate">{networkName}</div>
+            <h2 id="network-detail-title" className="font-display font-semibold text-text truncate">{networkName}</h2>
             <div className="text-xs text-text-faint font-mono mt-0.5">rede docker · atualiza a cada 15s</div>
           </div>
           <button type="button" onClick={onClose} className="btn-ghost text-xs shrink-0 ml-3">Fechar</button>

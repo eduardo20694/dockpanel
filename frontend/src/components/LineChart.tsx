@@ -59,13 +59,22 @@ export default function LineChart({ data, series, xKey, yMax = 100, unit = '', h
     setHover(Math.round(Math.min(1, Math.max(0, rel)) * (data.length - 1)))
   }
 
+  // The hover readout needs a mouse; screen readers get the gist in words.
+  const summary = series
+    .map((s) => {
+      const vals = data.map((d) => Number(d[s.key])).filter((v) => Number.isFinite(v))
+      if (!vals.length) return `${s.name}: sem dados`
+      const r = (n: number) => (Math.round(n * 10) / 10).toLocaleString('pt-BR')
+      return `${s.name}: agora ${r(vals[vals.length - 1])}${unit}, pico ${r(Math.max(...vals))}${unit}`
+    })
+    .join('; ')
   const hv = hover !== null ? data[hover] : null
   const tipLeft = hover !== null ? x(hover) : 0
 
   return (
     <div ref={box} className="relative w-full select-none" style={{ height }}>
       {width > 0 && (
-        <svg width={width} height={height} onPointerMove={onMove} onPointerLeave={() => setHover(null)} role="img" aria-label={series.map((s) => s.name).join(' e ')}>
+        <svg width={width} height={height} onPointerMove={onMove} onPointerLeave={() => setHover(null)} role="img" aria-label={summary}>
           <defs>
             {series.map((s) => (
               <linearGradient key={s.key} id={`lc-${s.key}`} x1="0" y1="0" x2="0" y2="1">

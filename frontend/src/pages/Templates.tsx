@@ -61,7 +61,7 @@ export default function Templates() {
                 ))}
                 <div className="md:col-span-2"><Btn label="Subir stack" variant="primary" type="submit" /></div>
               </form>
-              {notice && <p className="mt-4 text-sm text-text-secondary">{notice}</p>}
+              {notice && <p role="status" className="mt-4 text-sm text-text-secondary">{notice}</p>}
             </Card>
           </Section>
         )}

@@ -61,7 +61,7 @@ export default function Dashboard() {
   usePoll(load, [hostId, load])
 
   if (loading) return <LoadingState label="Sincronizando infraestrutura…" />
-  if (error) return <BackendError message={error} />
+  if (error) return <BackendError page message={error} />
 
   const critical = data?.totalCritical ?? 0
   const warning = data?.totalWarning ?? 0

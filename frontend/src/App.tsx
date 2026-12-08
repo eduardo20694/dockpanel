@@ -14,6 +14,7 @@ import Dashboard from './pages/Dashboard'
 import { CommandPaletteProvider } from './components/CommandPalette'
 import { DeliveryProvider } from './context/DeliveryContext'
 import DeliveryGate from './components/DeliveryGate'
+import RouteFocus from './components/RouteFocus'
 
 // Each screen is its own chunk, so the first load only carries the shell,
 // the login and the dashboard.
@@ -62,28 +63,37 @@ const queryClient = new QueryClient({
   defaultOptions: { queries: { staleTime: 15_000, retry: 1 } },
 })
 
+function skipToContent(e: React.MouseEvent<HTMLAnchorElement>) {
+  e.preventDefault()
+  document.getElementById('conteudo')?.focus()
+}
+
 function PanelShell() {
   return (
     <HostProvider>
       <DeliveryProvider>
-      <NavProvider>
-        <CommandPaletteProvider>
-        <div className="app-shell">
-          <div className="aurora" aria-hidden />
-          <Sidebar />
-          <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
-            <TopBar />
-            <main className="flex-1 overflow-y-auto">
-              <div className="app-bg">
-                <Suspense fallback={<LoadingState />}>
-                  <Outlet />
-                </Suspense>
+        <NavProvider>
+          <CommandPaletteProvider>
+            <a href="#conteudo" className="skip-link" onClick={skipToContent}>
+              Pular para o conteúdo
+            </a>
+            <div className="app-shell">
+              <div className="aurora" aria-hidden />
+              <Sidebar />
+              <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
+                <TopBar />
+                <main id="conteudo" tabIndex={-1} className="flex-1 overflow-y-auto">
+                  <div className="app-bg">
+                    <Suspense fallback={<LoadingState />}>
+                      <Outlet />
+                    </Suspense>
+                  </div>
+                </main>
               </div>
-            </main>
-          </div>
-        </div>
-        </CommandPaletteProvider>
-      </NavProvider>
+            </div>
+            <RouteFocus mainId="conteudo" />
+          </CommandPaletteProvider>
+        </NavProvider>
       </DeliveryProvider>
     </HostProvider>
   )

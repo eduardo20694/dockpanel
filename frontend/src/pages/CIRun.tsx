@@ -76,7 +76,7 @@ export default function CIRunPage() {
     }
   }
 
-  if (error && !run) return <BackendError message={error} hint="A execução pode ter sido removida pela retenção (400 por organização)." />
+  if (error && !run) return <BackendError page message={error} hint="A execução pode ter sido removida pela retenção (400 por organização)." />
   if (!run) return <LoadingState label="Carregando execução…" />
 
   const active = isActive(run)
@@ -110,7 +110,7 @@ export default function CIRunPage() {
           }
         />
 
-        {actionError && <div className="alert-danger mb-6">{actionError}</div>}
+        {actionError && <div role="alert" className="alert-danger mb-6">{actionError}</div>}
         {run.status === 'waiting_approval' && (
           <div className="alert-warning mb-6">
             <span>

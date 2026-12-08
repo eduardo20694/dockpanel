@@ -149,7 +149,7 @@ export default function Login() {
                   </button>
                 </span>
               </label>
-              {error && <div className="alert-danger">{error}</div>}
+              {error && <div role="alert" className="alert-danger">{error}</div>}
               <button type="submit" className="login-submit" disabled={loading}>
                 {loading ? 'Entrando…' : 'Entrar'}
               </button>

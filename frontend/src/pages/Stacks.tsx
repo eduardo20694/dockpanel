@@ -37,7 +37,7 @@ export default function Stacks() {
   usePoll(load, [hostId, load])
 
   if (loading) return <LoadingState label="Carregando stacks…" />
-  if (error) return <BackendError message={error} />
+  if (error) return <BackendError page message={error} />
 
   return (
     <PageShell>

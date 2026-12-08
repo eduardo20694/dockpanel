@@ -36,7 +36,7 @@ export default function CIMetricsPage() {
     }
   }, [days, pipeline])
 
-  if (error && !m) return <BackendError message={error} />
+  if (error && !m) return <BackendError page message={error} />
   if (!m) return <LoadingState label="Calculando métricas…" />
   const d = m.dora
 
@@ -64,7 +64,7 @@ export default function CIMetricsPage() {
             </div>
           }
         />
-        {error && <div className="alert-danger mb-6">{error}</div>}
+        {error && <div role="alert" className="alert-danger mb-6">{error}</div>}
 
         <div className="mb-8"><DoraGrid m={m} /></div>
 

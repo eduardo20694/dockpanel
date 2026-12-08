@@ -33,7 +33,7 @@ export default function Security() {
   usePoll(load, [hostId, load])
 
   if (loading) return <LoadingState label="Auditando superfície de ataque…" />
-  if (error) return <BackendError message={error} />
+  if (error) return <BackendError page message={error} />
 
   const rep = Array.isArray(data) ? data[0] : data
   const findings = (rep?.findings || []).filter((f: any) => f.severity !== 'info')

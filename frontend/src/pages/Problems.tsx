@@ -91,51 +91,47 @@ export default function Problems() {
               {problems.map((p) => (
                 <div
                   key={p.containerId}
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => openDiagnosis(p.containerId)}
-                  onKeyDown={(e) => { if (e.key === 'Enter') openDiagnosis(p.containerId) }}
-                  className={`w-full text-left card-bordered px-5 py-4 transition-all duration-200 focus-ring ${
+                  className={`card-bordered transition-all duration-200 ${
                     selected === p.containerId
                       ? 'ring-1 ring-accent-border bg-accent-muted shadow-glow-sm'
                       : 'hover:shadow-card-hover'
                   }`}
                 >
-                  <div className="flex items-center justify-between mb-2">
-                    <span className="font-semibold text-text">{p.name}</span>
-                    <SeverityBadge severity={p.severity} />
-                  </div>
-                  <div className="text-sm text-text-muted">{p.reason}</div>
-                  <div className="flex items-center justify-between gap-3 mt-2">
-                    <div className="text-xs text-text-faint font-mono tabular-nums">
+                  {/* A real button: Enter and Space open the diagnosis, and the
+                      actions below stay outside it, reachable on their own. */}
+                  <button
+                    type="button"
+                    onClick={() => openDiagnosis(p.containerId)}
+                    aria-pressed={selected === p.containerId}
+                    className="w-full text-left px-5 pt-4 pb-2 rounded-[inherit] focus-ring"
+                  >
+                    <span className="flex items-center justify-between mb-2">
+                      <span className="font-semibold text-text">{p.name}</span>
+                      <SeverityBadge severity={p.severity} />
+                    </span>
+                    <span className="block text-sm text-text-muted">{p.reason}</span>
+                    <span className="block text-xs text-text-faint font-mono tabular-nums mt-2">
                       {p.state} · exit {p.exitCode} · {p.restartCount} restarts
-                    </div>
-                    <span
-                      role="button"
-                      tabIndex={0}
-                      className="text-xs text-text-muted hover:text-text"
-                      onClick={async (e) => {
-                        e.stopPropagation()
-                        await api.system.resolveProblem({ containerId: p.containerId, name: p.name, reason: p.reason })
-                        refresh()
-                      }}
-                      onKeyDown={async (e) => {
-                        if (e.key !== 'Enter') return
-                        e.stopPropagation()
+                    </span>
+                  </button>
+                  <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-5 pb-3">
+                    <Link
+                      to={`/logs?container=${encodeURIComponent(p.name)}`}
+                      className="text-xs text-accent hover:underline inline-flex items-center min-h-6"
+                    >
+                      Ver histórico completo no Log Center →
+                    </Link>
+                    <button
+                      type="button"
+                      className="text-xs text-text-muted hover:text-text inline-flex items-center min-h-6 focus-ring rounded"
+                      onClick={async () => {
                         await api.system.resolveProblem({ containerId: p.containerId, name: p.name, reason: p.reason })
                         refresh()
                       }}
                     >
                       Marcar resolvido
-                    </span>
+                    </button>
                   </div>
-                  <Link
-                    to={`/logs?container=${encodeURIComponent(p.name)}`}
-                    onClick={(e) => e.stopPropagation()}
-                    className="text-xs text-accent hover:underline mt-2 inline-block"
-                  >
-                    Ver histórico completo no Log Center →
-                  </Link>
                 </div>
               ))}
             </div>

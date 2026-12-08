@@ -93,7 +93,7 @@ export default function Containers() {
   if (listLoading && containers.length === 0 && !error) {
     return <LoadingState label="Carregando runtime…" />
   }
-  if (error && containers.length === 0) return <BackendError message={error} />
+  if (error && containers.length === 0) return <BackendError page message={error} />
 
   const runningCount = containers.filter((c) => c.state === 'running').length
 

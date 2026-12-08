@@ -30,7 +30,7 @@ export default function Broke() {
   usePoll(load, [hostId, load])
 
   if (loading) return <LoadingState label="A montar a história…" />
-  if (error) return <BackendError message={error} />
+  if (error) return <BackendError page message={error} />
   if (!data) {
     return (
       <PageShell>

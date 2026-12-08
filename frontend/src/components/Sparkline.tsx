@@ -7,7 +7,12 @@ interface Props {
   tone?: 'default' | 'warning' | 'danger'
   width?: number
   height?: number
+  /** What is measured, for screen readers (e.g. "CPU"). */
+  label?: string
+  unit?: string
 }
+
+const fmt = (n: number) => (Math.round(n * 10) / 10).toLocaleString('pt-BR')
 
 function readCssVar(name: string, fallback: string) {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback
@@ -19,6 +24,8 @@ export default function Sparkline({
   tone = 'default',
   width = 80,
   height = 24,
+  label = 'Histórico',
+  unit = '%',
 }: Props) {
   const { theme } = useTheme()
   const [color, setColor] = useState('#a597ff')
@@ -50,7 +57,17 @@ export default function Sparkline({
   const last = values[values.length - 1]
 
   return (
-    <svg width={width} height={height} className="overflow-visible">
+    <svg
+      width={width}
+      height={height}
+      className="overflow-visible"
+      role="img"
+      aria-label={
+        values.length
+          ? `${label}: agora ${fmt(last)}${unit}, mínimo ${fmt(Math.min(...values))}${unit}, máximo ${fmt(Math.max(...values))}${unit} nos últimos ${values.length} pontos`
+          : `${label}: sem dados ainda`
+      }
+    >
       <polyline
         points={points}
         fill="none"

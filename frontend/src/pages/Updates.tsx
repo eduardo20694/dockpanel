@@ -37,7 +37,7 @@ export default function Updates() {
           action={<Btn label="Verificar agora" variant="primary" onClick={check} />}
         />
         {error && <p className="text-sm text-tone-danger mb-4">{error}</p>}
-        {notice && <p className="text-sm text-text-secondary mb-4">{notice}</p>}
+        {notice && <p role="status" className="text-sm text-text-secondary mb-4">{notice}</p>}
         <Section title="Política" action={
           <Btn label={mode === 'auto' ? 'Exigir aprovação' : 'Ativar automático'} variant="outline" onClick={() => {
             const next = mode === 'auto' ? 'approval' : 'auto'

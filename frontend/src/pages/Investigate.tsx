@@ -40,7 +40,7 @@ export default function Investigate() {
   usePoll(load, [id, hostId, load])
 
   if (loading) return <LoadingState label="Investigando…" />
-  if (error) return <BackendError message={error} />
+  if (error) return <BackendError page message={error} />
   if (!report) return null
 
   const d = report.diagnosis
@@ -99,7 +99,7 @@ export default function Investigate() {
 
         <div className="grid md:grid-cols-2 gap-3 mb-5">
           <Panel title="CPU (24h)">
-            <Sparkline values={cpuHist} width={280} height={36} tone={sparklineTone(cpuHist)} />
+            <Sparkline values={cpuHist} width={280} height={36} tone={sparklineTone(cpuHist)} label="CPU" />
             {cpuHist.length > 0 && (
               <div className="text-[11px] text-text-faint mt-2 tabular-nums">
                 pico {Math.max(...cpuHist).toFixed(1)}%
@@ -107,7 +107,7 @@ export default function Investigate() {
             )}
           </Panel>
           <Panel title="Memória (24h)">
-            <Sparkline values={memHist} width={280} height={36} tone={sparklineTone(memHist)} />
+            <Sparkline values={memHist} width={280} height={36} tone={sparklineTone(memHist)} label="Memória" />
             {memHist.length > 0 && (
               <div className="text-[11px] text-text-faint mt-2 tabular-nums">
                 pico {Math.max(...memHist).toFixed(1)}%

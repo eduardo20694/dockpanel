@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
+import AxeBuilder from '@axe-core/playwright'
 import fs from 'node:fs'
 import path from 'node:path'
 
@@ -486,7 +487,7 @@ test('tema segue o sistema, persiste e troca pela paleta', async ({ page }) => {
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
   await page.keyboard.press('Control+K')
   await page.getByLabel('Buscar tela').fill('dia')
-  await page.getByRole('button', { name: /Tema Dia/ }).click()
+  await page.getByRole('option', { name: /Tema Dia/ }).click()
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
   await expect(page.getByRole('button', { name: 'Dia', exact: true })).toHaveAttribute('aria-pressed', 'true')
 })
@@ -613,7 +614,7 @@ test('telas principais nos dois temas', async ({ page }) => {
   await expect(page.getByRole('dialog', { name: 'Paleta de comandos' })).toBeVisible()
   await page.getByLabel('Buscar tela').fill('quebrou')
   await shot(page, 'command-palette')
-  await page.getByRole('button', { name: /Algo quebrou/ }).click()
+  await page.getByRole('option', { name: /Algo quebrou/ }).click()
   await expect(page.getByRole('heading', { name: 'Algo quebrou' })).toBeVisible()
   await expect(page.locator('.badge-critical', { hasText: 'rollback para 1.3.0' })).toBeVisible()
 
@@ -640,6 +641,118 @@ test('telas principais nos dois temas', async ({ page }) => {
   await shot(page, 'terminal-dia')
   await page.keyboard.press('Control+K')
   await page.getByLabel('Buscar tela').fill('noite')
-  await expect(page.getByRole('button', { name: /Tema Noite/ })).toBeVisible()
+  await expect(page.getByRole('option', { name: /Tema Noite/ })).toBeVisible()
   await shot(page, 'command-palette-dia')
+})
+
+// Every screen, in both themes, without serious or critical axe violations.
+for (const theme of ['dark', 'light'] as const) {
+  test(`acessibilidade: telas no tema ${theme === 'dark' ? 'Noite' : 'Dia'}`, async ({ page }) => {
+    test.setTimeout(300_000)
+    await mockApi(page)
+    await useTheme(page, theme)
+    const found: { screen: string; id: string; impact: string; help: string; targets: string[] }[] = []
+    await page.goto('/')
+    for (const [href, heading, file] of tour) {
+      const hostFor: Record<string, string> = { '/swarm': 'swarm', '/kubernetes': 'kind' }
+      await page.evaluate((id) => localStorage.setItem('dockerpilot-host', id), hostFor[href] || 'prod')
+      await page.goto(href)
+      await expect(page.getByRole('heading', { name: heading }).first()).toBeVisible()
+      await page.waitForTimeout(300)
+      // One title per screen: it names the tab and is where focus lands after navigating.
+      const h1 = await page.locator('main h1').count()
+      if (h1 !== 1) found.push({ screen: file, id: 'one-h1', impact: 'serious', help: `a tela tem ${h1} h1`, targets: [] })
+      else expect(await page.title()).toMatch(/· Dockpilot$/)
+      const res = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze()
+      for (const v of res.violations) {
+        if (v.impact !== 'serious' && v.impact !== 'critical') continue
+        found.push({ screen: file, id: v.id, impact: v.impact, help: v.help, targets: v.nodes.slice(0, 4).map((n) => n.target.join(' ') + (n.failureSummary ? ` :: ${n.failureSummary.split('\n').slice(1, 2).join('')}` : '')) })
+      }
+    }
+    if (process.env.A11Y_REPORT) fs.writeFileSync(`${process.env.A11Y_REPORT}-${theme}.json`, JSON.stringify(found, null, 2))
+    expect(found, found.map((f) => `${f.screen}: ${f.id} (${f.impact}) ${f.help}\n    ${f.targets.join('\n    ')}`).join('\n')).toEqual([])
+  })
+}
+
+test('acessibilidade: login, paleta, modal e teclado', async ({ page }) => {
+  test.setTimeout(120_000)
+  const axe = async (where: string) => {
+    const res = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze()
+    const bad = res.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical')
+    expect(bad.map((v) => `${where}: ${v.id} ${v.nodes.map((n) => n.target.join(' ')).slice(0, 3).join(' | ')}`)).toEqual([])
+  }
+
+  await mockApi(page, { anonymous: true })
+  for (const theme of ['light', 'dark'] as const) {
+    await useTheme(page, theme)
+    await page.goto('/login')
+    await expect(page.getByRole('button', { name: 'Entrar' })).toBeVisible()
+    await axe(`login ${theme}`)
+  }
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+  await mockApi(page)
+  await page.goto('/')
+  await expect(page.getByRole('heading', { name: 'Produção' }).first()).toBeVisible()
+
+  // The first Tab reaches the skip link, which jumps past the menu.
+  await page.keyboard.press('Tab')
+  const skip = page.getByRole('link', { name: 'Pular para o conteúdo' })
+  await expect(skip).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(page.locator('main')).toBeFocused()
+
+  // The palette: focus starts in the search, arrows mark the option, Escape closes and returns focus.
+  await page.keyboard.press('Control+k')
+  const search = page.getByRole('combobox', { name: 'Buscar tela' })
+  await expect(search).toBeFocused()
+  await search.fill('contain')
+  await expect(page.getByRole('option', { name: /Containers/ }).first()).toHaveAttribute('aria-selected', 'true')
+  await axe('paleta')
+  await page.keyboard.press('Enter')
+  await expect(page).toHaveURL(/\/containers$/)
+  // After navigating, focus is on the new page title and the tab is named after it.
+  await expect(page.getByRole('heading', { level: 1, name: 'Containers' })).toBeFocused()
+  await expect(page).toHaveTitle('Containers · Dockpilot')
+
+  // A modal keeps Tab inside and gives focus back to the button that opened it.
+  await page.goto('/git')
+  const open = page.getByRole('button', { name: 'Conectar repositório' }).first()
+  await open.click()
+  const dialog = page.getByRole('dialog', { name: 'Conectar repositório' })
+  await expect(dialog).toBeVisible()
+  await axe('modal')
+  for (let i = 0; i < 25; i++) {
+    await page.keyboard.press('Tab')
+    expect(await dialog.evaluate((d) => d.contains(document.activeElement))).toBe(true)
+  }
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  await expect(open).toBeFocused()
+})
+
+test('acessibilidade: menu do celular pelo teclado', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await mockApi(page)
+  await page.goto('/')
+  await expect(page.getByRole('heading', { name: 'Produção' }).first()).toBeVisible()
+  // Closed, the drawer's links are out of Tab: thirty Tabs never land in it.
+  for (let i = 0; i < 30; i++) {
+    await page.keyboard.press('Tab')
+    expect(await page.evaluate(() => !!document.activeElement?.closest('aside[aria-label="Menu"]'))).toBe(false)
+  }
+  const toggle = page.getByRole('button', { name: 'Abrir menu' })
+  await toggle.click()
+  const menu = page.getByRole('dialog', { name: 'Menu' })
+  await expect(menu).toBeVisible()
+  expect(await menu.evaluate((m) => m.contains(document.activeElement))).toBe(true)
+  const res = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
+  expect(res.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => v.id)).toEqual([])
+  await page.keyboard.press('Escape')
+  // It slides out and turns inert; focus goes back to the button that opened it.
+  await expect(page.locator('div:has(> aside[aria-label="Menu"])')).toHaveAttribute('inert', '')
+  await expect(page.getByRole('button', { name: 'Abrir menu' })).toBeFocused()
+  // Choosing a screen closes the menu and puts focus on the new page title.
+  await page.getByRole('button', { name: 'Abrir menu' }).click()
+  await menu.getByRole('link', { name: 'Containers', exact: true }).click()
+  await expect(page.getByRole('heading', { level: 1, name: 'Containers' })).toBeFocused()
 })

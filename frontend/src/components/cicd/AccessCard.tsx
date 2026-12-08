@@ -61,7 +61,7 @@ export default function AccessCard({ app, onChanged }: { app: App; onChanged: ()
         </p>
       </div>
       <div className="text-sm">{summary ? <span className="badge-brand">{summary}</span> : <span className="text-text-muted">Aberta: quem tiver o endereço acessa.</span>}</div>
-      {error && <div className="alert alert-danger">{error}</div>}
+      {error && <div role="alert" className="alert alert-danger">{error}</div>}
       {mode && app.hasAccessPassword && (
         <>
           <div className="text-xs text-text-muted">

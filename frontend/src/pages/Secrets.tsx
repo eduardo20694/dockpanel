@@ -74,7 +74,7 @@ export default function Secrets() {
         )}
         <Section title="Senha em texto no compose">
           <Card className="p-5">
-            <textarea className="input min-h-28 font-mono text-sm" value={compose} onChange={(e) => setCompose(e.target.value)} />
+            <textarea className="input min-h-28 font-mono text-sm" aria-label="Compose para procurar senhas em texto" value={compose} onChange={(e) => setCompose(e.target.value)} />
             <div className="mt-3"><Btn label="Procurar senhas" variant="outline" onClick={() => api.secrets.scan(compose).then((r) => setFindings(r.findings || [])).catch((e: Error) => setError(e.message))} /></div>
             {findings.map((f) => <p key={f.line} className="mt-3 text-sm text-text-secondary">{f.suggestion}</p>)}
           </Card>

@@ -204,7 +204,7 @@ function RollbackDialog({ env, onClose, onDone }: { env: CIEnvironment; onClose:
           Todos os alvos desta pipeline voltam juntos.
         </p>
         {to?.message && <div className="font-mono text-xs text-text-muted">{to.message}</div>}
-        {error && <div className="alert-danger">{error}</div>}
+        {error && <div role="alert" className="alert-danger">{error}</div>}
         <div className="flex justify-end gap-2 pt-2">
           <Btn label="Cancelar" variant="ghost" onClick={onClose} />
           <Btn label={busy ? 'Voltando…' : `Voltar para #${to?.number}`} variant="primary" onClick={go} disabled={busy || !to} />
@@ -511,7 +511,7 @@ export function ScheduleEditor({ pipelineId, defaultRef }: { pipelineId: string;
           <Field label="Variáveis" hint="Uma por linha, NOME=valor.">
             <textarea className="input font-mono text-[12.5px] min-h-[64px]" value={form.vars} onChange={(e) => setForm({ ...form, vars: e.target.value })} placeholder="SUITE=full" spellCheck={false} />
           </Field>
-          {error && <div className="alert-danger">{error}</div>}
+          {error && <div role="alert" className="alert-danger">{error}</div>}
           <div className="flex gap-2">
             <Btn label={busy ? 'Salvando…' : form.id ? 'Salvar' : 'Agendar'} variant="primary" type="submit" disabled={busy} />
             {form.id && <Btn label="Cancelar" variant="ghost" onClick={() => setForm(blank)} />}

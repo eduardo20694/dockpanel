@@ -91,7 +91,7 @@ export default function PreviewList({ previews, onChange }: { previews: PreviewE
 
   return (
     <Card className="overflow-hidden">
-      {error && <div className="alert-danger m-4">{error}</div>}
+      {error && <div role="alert" className="alert-danger m-4">{error}</div>}
       {live.length === 0 ? (
         <div className="flex items-center gap-3 px-5 py-6 text-[13px] text-text-muted">
           <IconRocket size={16} />

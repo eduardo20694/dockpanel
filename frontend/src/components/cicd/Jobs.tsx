@@ -152,7 +152,7 @@ function JobEditor({
           <option key={z} value={z} />
         ))}
       </datalist>
-      {error && <div className="alert alert-danger">{error}</div>}
+      {error && <div role="alert" className="alert alert-danger">{error}</div>}
       <div className="flex flex-wrap gap-2">
         <button type="button" className="btn-primary" disabled={saving} onClick={onSave}>
           {saving ? 'Salvando…' : 'Salvar tarefa'}
@@ -435,10 +435,10 @@ export default function Jobs({
           onRemove={draft.id ? remove : undefined}
         />
       )}
-      {actionError && !draft && <div className="alert alert-danger">{actionError}</div>}
+      {actionError && !draft && <div role="alert" className="alert alert-danger">{actionError}</div>}
       {runId && <JobLog key={runId} app={app} runId={runId} onClose={onCloseRun} onFinished={load} />}
 
-      {error && <div className="alert alert-danger">{error}</div>}
+      {error && <div role="alert" className="alert alert-danger">{error}</div>}
       {jobs && list.length === 0 && !draft && (
         <EmptyState
           title="Nenhuma tarefa agendada"

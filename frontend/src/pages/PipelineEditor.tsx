@@ -251,7 +251,7 @@ export default function PipelineEditor() {
             ) : undefined
           }
         />
-        {error && <div className="alert-danger mb-6">{error}</div>}
+        {error && <div role="alert" className="alert-danger mb-6">{error}</div>}
         {repos.length === 0 && (
           <div className="alert-warning mb-6">
             <span>Nenhum repositório conectado. <Link to="/git" className="link">Conecte um repositório</Link> antes de criar o pipeline.</span>
@@ -439,7 +439,7 @@ export default function PipelineEditor() {
                           Fonte: <strong className="text-text-secondary">{preview.source === 'repo' ? `repositório (${preview.path})` : preview.source}</strong>
                           {preview.commit && <> · commit <span className="font-mono">{preview.commit.slice(0, 7)}</span></>}
                         </div>
-                        {(preview.errors?.length || 0) > 0 && <div className="alert-danger mb-3"><ul className="list-disc pl-4">{preview.errors!.map((e) => <li key={e}>{e}</li>)}</ul></div>}
+                        {(preview.errors?.length || 0) > 0 && <div role="alert" className="alert-danger mb-3"><ul className="list-disc pl-4">{preview.errors!.map((e) => <li key={e}>{e}</li>)}</ul></div>}
                         {preview.yaml && <pre className="code-block">{preview.yaml}</pre>}
                       </div>
                     )}

@@ -2,6 +2,7 @@ import { createPortal } from 'react-dom'
 import { useEffect, useRef, useState } from 'react'
 import { api } from '../api/client'
 import { useHost } from '../context/HostContext'
+import { useDialogFocus } from '../lib/useDialogFocus'
 
 function hostHeaders(hostId: string): Record<string, string> {
   return hostId && hostId !== 'default' ? { 'X-Dockpanel-Host': hostId } : {}
@@ -31,10 +32,12 @@ export default function ContainerLogs({ containerId, containerName, onClose }: {
   }, [containerId, hostId])
 
   useEffect(() => { boxRef.current?.scrollTo({ top: boxRef.current.scrollHeight }) }, [lines])
+  const windowRef = useRef<HTMLDivElement>(null)
+  useDialogFocus(windowRef, onClose)
 
   return createPortal(
     <div className="console-root" role="dialog" aria-modal="true" aria-label={`Logs de ${containerName}`}>
-      <div className="console-window max-w-4xl h-[78vh]">
+      <div ref={windowRef} className="console-window max-w-4xl h-[78vh]">
         <div className="console-head">
           <span className="console-lights" aria-hidden><i /><i /><i /></span>
           <span className="font-mono text-[13px] text-text-muted truncate">

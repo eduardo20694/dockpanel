@@ -94,7 +94,7 @@ export default function CICD() {
             </div>
           }
         />
-        {error && <div className="alert-danger mb-6">{error}</div>}
+        {error && <div role="alert" className="alert-danger mb-6">{error}</div>}
 
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-10">
           <MetricCard label="Execuções 24h" value={ov.runs24h} sub={`${ov.success24h} ok · ${ov.failed24h} com falha`} tone="brand" />
@@ -254,7 +254,7 @@ function RunDialog({ pipeline, onClose }: { pipeline: Pipeline; onClose: () => v
         <Field label="Variáveis (opcional)" hint="Uma por linha, NOME=valor. Viram ambiente dos passos e {{var.NOME}}. Segredos vão no cofre.">
           <textarea className="input font-mono text-[12.5px] min-h-[76px]" value={varsText} onChange={(e) => setVarsText(e.target.value)} placeholder={'TARGET=staging\nSUITE=smoke'} spellCheck={false} />
         </Field>
-        {error && <div className="alert-danger">{error}</div>}
+        {error && <div role="alert" className="alert-danger">{error}</div>}
         <div className="flex justify-end gap-2 pt-2">
           <Btn label="Cancelar" variant="ghost" onClick={onClose} />
           <Btn label={busy ? 'Enfileirando…' : 'Executar agora'} variant="primary" type="submit" disabled={busy} />

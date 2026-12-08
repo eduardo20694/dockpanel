@@ -1,10 +1,11 @@
-import { createContext, useContext, useEffect, useMemo, useState, ReactNode } from 'react'
+import { createContext, useContext, useEffect, useMemo, useRef, useState, ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useDelivery } from '../context/DeliveryContext'
 import { useTheme } from '../context/ThemeContext'
 import type { Theme } from '../lib/theme'
 import { findNav, navIcon } from '../lib/nav'
 import { IconArrowRight, IconMoon, IconSearch, IconSun } from './icons'
+import { useDialogFocus } from '../lib/useDialogFocus'
 
 type PaletteItem = {
   id: string
@@ -102,6 +103,9 @@ export function CommandPaletteProvider({ children }: { children: ReactNode }) {
   }, [])
 
 
+  const box = useRef<HTMLDivElement>(null)
+  useDialogFocus(box, () => setOpen(false), open)
+
   function choose(item: PaletteItem) {
     setOpen(false)
     if (item.theme) {
@@ -130,13 +134,18 @@ export function CommandPaletteProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     setActive(order[0] ?? 0)
   }, [order])
+  // Arrow keys move past the visible part of the list: keep the active item in view.
+  const activeId = filtered[active]?.id
+  useEffect(() => {
+    if (open && activeId) document.getElementById(`cmdk-${activeId}`)?.scrollIntoView({ block: 'nearest' })
+  }, [open, activeId])
 
   return (
     <Ctx.Provider value={{ open: () => { setOpen(true); setQ(''); setActive(0) } }}>
       {children}
       {open && (
         <div className="cmdk-backdrop" onClick={() => setOpen(false)}>
-          <div className="cmdk" role="dialog" aria-label="Paleta de comandos" onClick={(e) => e.stopPropagation()}>
+          <div ref={box} className="cmdk" role="dialog" aria-modal="true" aria-label="Paleta de comandos" onClick={(e) => e.stopPropagation()}>
             <div className="cmdk-input-row">
               <IconSearch size={18} className="text-text-faint shrink-0" />
               <input
@@ -144,6 +153,11 @@ export function CommandPaletteProvider({ children }: { children: ReactNode }) {
                 placeholder="Ir para uma tela ou trocar o tema…"
                 value={q}
                 aria-label="Buscar tela"
+                role="combobox"
+                aria-expanded="true"
+                aria-controls="cmdk-list"
+                aria-autocomplete="list"
+                aria-activedescendant={filtered[active] ? `cmdk-${filtered[active].id}` : undefined}
                 onChange={(e) => setQ(e.target.value)}
                 onKeyDown={(e) => {
                   const pos = order.indexOf(active)
@@ -158,27 +172,31 @@ export function CommandPaletteProvider({ children }: { children: ReactNode }) {
                   }
                 }}
               />
-              <span className="kbd">esc</span>
+              <span className="kbd" aria-hidden>esc</span>
             </div>
-            <div className="cmdk-list">
+            <div className="cmdk-list" id="cmdk-list" role="listbox" aria-label="Telas e ações">
               {filtered.length === 0 && (
-                <div className="px-4 py-12 text-sm text-text-muted text-center">Nenhuma tela com esse nome.</div>
+                <div className="px-4 py-12 text-sm text-text-muted text-center" role="status">Nenhuma tela com esse nome.</div>
               )}
               {grouped.map((g) => (
-                <div key={g.label}>
-                  <div className="cmdk-group">{g.label}</div>
+                <div key={g.label} role="group" aria-labelledby={`cmdk-group-${g.label}`}>
+                  <div className="cmdk-group" id={`cmdk-group-${g.label}`}>{g.label}</div>
                   {g.items.map(({ it, idx }) => {
                     const Icon = it.theme === 'light' ? IconSun : it.theme === 'dark' ? IconMoon : navIcon(it.to || '') || IconArrowRight
                     return (
                       <button
                         key={it.id}
+                        id={`cmdk-${it.id}`}
                         type="button"
+                        role="option"
+                        aria-selected={idx === active}
+                        tabIndex={-1}
                         className="cmdk-item"
                         data-active={idx === active}
                         onMouseEnter={() => setActive(idx)}
                         onClick={() => choose(it)}
                       >
-                        <span className="cmdk-item-icon"><Icon size={16} /></span>
+                        <span className="cmdk-item-icon" aria-hidden><Icon size={16} /></span>
                         <span className="flex-1 min-w-0 truncate font-medium">{it.label}</span>
                         <span className="text-xs text-text-faint truncate max-w-[45%]">{it.hint}</span>
                       </button>
@@ -187,7 +205,7 @@ export function CommandPaletteProvider({ children }: { children: ReactNode }) {
                 </div>
               ))}
             </div>
-            <div className="cmdk-foot">
+            <div className="cmdk-foot" aria-hidden>
               <span className="flex items-center gap-1.5"><span className="kbd">↑</span><span className="kbd">↓</span> navegar</span>
               <span className="flex items-center gap-1.5"><span className="kbd">enter</span> abrir</span>
               <span className="ml-auto flex items-center gap-1.5"><span className="kbd">⌘K</span> abre e fecha</span>

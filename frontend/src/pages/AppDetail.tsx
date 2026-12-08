@@ -189,7 +189,7 @@ function Deploys({ app, runs, runId, onOpenRun, onChanged, canPush }: { app: App
   }
   return (
     <div className="space-y-5">
-      {error && <div className="alert alert-danger">{error}</div>}
+      {error && <div role="alert" className="alert alert-danger">{error}</div>}
       {promoting && <PromotePanel key={promoting.id} app={app} run={promoting} onClose={() => setPromoting(null)} onDone={onChanged} />}
       {runId && <RunView key={runId} runId={runId} onFinished={onChanged} />}
       <Card className="overflow-hidden">
@@ -379,7 +379,7 @@ function Config({ app, proxy, onSaved, onChanged }: { app: App; proxy: ProxySett
           ))}
         </div>
       )}
-      {saved && <div className="alert alert-success">{savedNote(app)}</div>}
+      {saved && <div role="status" className="alert alert-success">{savedNote(app)}</div>}
       {!canOperate && <div className="alert alert-warning">Você pode ver a configuração; alterar exige o papel de operador.</div>}
       <Card className="p-6">
         <fieldset disabled={!canOperate} className="grid md:grid-cols-2 gap-4 mb-6">
@@ -484,8 +484,8 @@ function Variables({ app, onSaved }: { app: App; onSaved: (a: App) => void }) {
           ficam parados até você subir o painel com a chave original ou gravar as variáveis de novo aqui (o que substitui as antigas).
         </div>
       )}
-      {error && <div className="alert alert-danger">{error}</div>}
-      {saved && <div className="alert alert-success">{savedNote(app)}</div>}
+      {error && <div role="alert" className="alert alert-danger">{error}</div>}
+      {saved && <div role="status" className="alert alert-success">{savedNote(app)}</div>}
       <textarea
         className="input font-mono text-xs"
         rows={14}
@@ -563,7 +563,7 @@ function CommitStatus({ app, onChanged }: { app: App; onChanged: () => void }) {
           etapa que falhou, nunca o erro.
         </p>
       </div>
-      {msg && <div className={`alert ${msg.ok ? 'alert-success' : 'alert-danger'}`}>{msg.text}</div>}
+      {msg && <div role={msg.ok ? 'status' : 'alert'} className={`alert ${msg.ok ? 'alert-success' : 'alert-danger'}`}>{msg.text}</div>}
       <fieldset disabled={!canOperate} className="grid md:grid-cols-2 gap-4">
         <div className="md:col-span-2">
           <Toggle checked={on} onChange={setOn} disabled={!canOperate} label="Publicar o deploy no commit e comentar o preview no PR" />
@@ -722,7 +722,7 @@ function Integrations({ app, onChanged, onOpenRun }: { app: App; onChanged: () =
 
   return (
     <div className="space-y-5">
-      {error && <div className="alert alert-danger">{error}</div>}
+      {error && <div role="alert" className="alert alert-danger">{error}</div>}
       {app.build.type !== 'image' && (
         <>
           <WebhookHelp appId={app.id} secret={secret} preview={app.preview?.enabled} />
@@ -798,7 +798,7 @@ function Previews({ app, onChanged }: { app: App; onChanged: () => void }) {
   }
   return (
     <div className="space-y-4">
-      {error && <div className="alert alert-danger">{error}</div>}
+      {error && <div role="alert" className="alert alert-danger">{error}</div>}
       {list.length === 0 && <EmptyState title="Nenhum preview ativo" description={`Abra um pull request contra ${app.repo.branch}: o webhook cria o ambiente em pr-N.${app.preview.domain}.`} />}
       <div className="grid md:grid-cols-2 gap-4">
         {list.map(([pr, rel]) => (
@@ -940,7 +940,7 @@ export default function AppDetail() {
     }
   }
 
-  if (error && !app) return <BackendError message={error} hint="A app pode ter sido apagada ou pertencer a outra organização." />
+  if (error && !app) return <BackendError page message={error} hint="A app pode ter sido apagada ou pertencer a outra organização." />
   if (!app) return <LoadingState label="Carregando a app…" />
 
   const state = appState(app)
@@ -1007,7 +1007,7 @@ export default function AppDetail() {
           </div>
         </div>
 
-        {actionError && <div className="alert alert-danger mb-4">{actionError}</div>}
+        {actionError && <div role="alert" className="alert alert-danger mb-4">{actionError}</div>}
         {pending && (
           <div className="alert alert-warning mb-4 flex flex-wrap items-center justify-between gap-3">
             <span>

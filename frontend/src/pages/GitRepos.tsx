@@ -44,7 +44,7 @@ export default function GitRepos() {
           description="Conecte repositórios do GitHub, GitLab, Gitea ou qualquer servidor git. Navegue por branches, commits e arquivos e receba webhooks assinados."
           action={<Btn label="Conectar repositório" variant="primary" onClick={() => setAdding(true)} />}
         />
-        {error && <div className="alert-danger mb-6">{error}</div>}
+        {error && <div role="alert" className="alert-danger mb-6">{error}</div>}
 
         {loaded && repos.length === 0 ? (
           <EmptyState
@@ -205,12 +205,12 @@ function RepoDetail({ repo, revealed, onReveal, onEdit, onDeleted, onChanged }: 
           <Info label="Último fetch" value={ago(repo.lastFetchAt)} />
         </div>
         {test && (
-          <div className={`${test.ok ? 'alert-success' : 'alert-danger'} mt-5`}>
+          <div role="status" className={`${test.ok ? 'alert-success' : 'alert-danger'} mt-5`}>
             <span>{test.ok ? `Conectou. ${test.count} branch(es) e tag(s) no remoto.` : test.error}</span>
           </div>
         )}
-        {!test && repo.lastError && <div className="alert-danger mt-5"><span className="font-mono text-xs break-all">{repo.lastError}</span></div>}
-        {error && <div className="alert-danger mt-5">{error}</div>}
+        {!test && repo.lastError && <div role="alert" className="alert-danger mt-5"><span className="font-mono text-xs break-all">{repo.lastError}</span></div>}
+        {error && <div role="alert" className="alert-danger mt-5">{error}</div>}
 
         <div className="webhook-box mt-6">
           <div className="flex flex-wrap items-center justify-between gap-3 mb-2">
@@ -251,7 +251,7 @@ function RepoDetail({ repo, revealed, onReveal, onEdit, onDeleted, onChanged }: 
             </select>
           )}
         </div>
-        {refsError && <div className="alert-danger mb-4"><span className="font-mono text-xs break-all">{refsError}</span></div>}
+        {refsError && <div role="alert" className="alert-danger mb-4"><span className="font-mono text-xs break-all">{refsError}</span></div>}
         {tab === 'commits' && <Commits repoId={repo.id} gitRef={ref} />}
         {tab === 'files' && <Files repoId={repo.id} gitRef={ref} />}
         {tab === 'refs' && <Refs refs={refs} />}
@@ -315,7 +315,7 @@ function Commits({ repoId, gitRef }: { repoId: string; gitRef: string }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [repoId, gitRef])
 
-  if (error) return <div className="alert-danger"><span className="font-mono text-xs break-all">{error}</span></div>
+  if (error) return <div role="alert" className="alert-danger"><span className="font-mono text-xs break-all">{error}</span></div>
   return (
     <Card className="overflow-hidden">
       <ol className="commit-list">
@@ -385,7 +385,7 @@ function Files({ repoId, gitRef }: { repoId: string; gitRef: string }) {
         ))}
         {file && <><span className="text-text-faint">/</span><span className="text-text-muted">{file.path.split('/').pop()}</span></>}
       </div>
-      {error && <div className="alert-danger m-4"><span className="font-mono text-xs break-all">{error}</span></div>}
+      {error && <div role="alert" className="alert-danger m-4"><span className="font-mono text-xs break-all">{error}</span></div>}
       {file ? (
         <div>
           <div className="px-5 py-2 text-[11px] text-text-faint border-b border-border-subtle flex justify-between">
@@ -476,7 +476,7 @@ function Compare({ repoId, refs, defaultBranch }: { repoId: string; refs: Remote
         <datalist id="git-refs">{names.map((n) => <option key={n} value={n} />)}</datalist>
         <Btn label="Comparar" variant="primary" type="submit" />
       </form>
-      {error && <div className="alert-danger"><span className="font-mono text-xs break-all">{error}</span></div>}
+      {error && <div role="alert" className="alert-danger"><span className="font-mono text-xs break-all">{error}</span></div>}
       {res && (
         <div className="space-y-4">
           <div className="text-sm text-text-secondary"><strong className="text-text">{res.commits?.length || 0}</strong> commit(s) em {head} que não estão em {base}.</div>
@@ -576,7 +576,7 @@ function RepoDialog({ repo, onClose, onSaved }: { repo?: GitRepo; onClose: () =>
             <input type="checkbox" checked={clearCred} onChange={(e) => setClearCred(e.target.checked)} /> Remover a credencial salva
           </label>
         )}
-        {error && <div className="alert-danger">{error}</div>}
+        {error && <div role="alert" className="alert-danger">{error}</div>}
         <div className="flex justify-end gap-2 pt-2">
           <Btn label="Cancelar" variant="ghost" onClick={onClose} />
           <Btn label={busy ? 'Salvando…' : repo ? 'Salvar' : 'Conectar'} variant="primary" type="submit" disabled={busy} />

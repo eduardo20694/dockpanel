@@ -1,6 +1,7 @@
-import { ReactNode, useEffect } from 'react'
+import { ReactNode, useEffect, useId, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { IconClose } from './icons'
+import { useDialogFocus } from '../lib/useDialogFocus'
 
 export function PageShell({ children }: { children: ReactNode }) {
   return <div className="page-shell">{children}</div>
@@ -63,7 +64,21 @@ export function Card({
 }) {
   const base = glow ? 'card-glow' : hover ? 'card-hover' : bordered ? 'card-bordered' : 'card'
   return (
-    <div className={`${base} ${onClick ? 'cursor-pointer' : ''} ${className}`} onClick={onClick} role={onClick ? 'button' : undefined}>
+    <div
+      className={`${base} ${onClick ? 'cursor-pointer focus-ring' : ''} ${className}`}
+      onClick={onClick}
+      role={onClick ? 'button' : undefined}
+      tabIndex={onClick ? 0 : undefined}
+      onKeyDown={
+        onClick
+          ? (e) => {
+              if (e.target !== e.currentTarget || (e.key !== 'Enter' && e.key !== ' ')) return
+              e.preventDefault()
+              onClick()
+            }
+          : undefined
+      }
+    >
       {children}
     </div>
   )
@@ -272,19 +287,15 @@ export function Tabs<T extends string>({ value, onChange, items }: { value: T; o
 }
 
 export function Modal({ title, onClose, children, wide }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose()
-    }
-    document.addEventListener('keydown', onKey)
-    return () => document.removeEventListener('keydown', onKey)
-  }, [onClose])
+  const panel = useRef<HTMLDivElement>(null)
+  const titleId = useId()
+  useDialogFocus(panel, onClose)
   return createPortal(
-    <div className="modal-root" role="dialog" aria-modal="true" aria-label={title}>
+    <div className="modal-root" role="dialog" aria-modal="true" aria-labelledby={titleId}>
       <div className="modal-scrim" aria-hidden onClick={onClose} />
-      <div className={`modal-panel ${wide ? 'max-w-3xl' : 'max-w-lg'}`}>
+      <div ref={panel} className={`modal-panel ${wide ? 'max-w-3xl' : 'max-w-lg'}`}>
         <div className="flex items-center justify-between gap-4 mb-6">
-          <h2 className="font-display text-xl font-semibold tracking-tight text-text">{title}</h2>
+          <h2 id={titleId} className="font-display text-xl font-semibold tracking-tight text-text">{title}</h2>
           <button type="button" className="icon-btn -mr-2" onClick={onClose} aria-label="Fechar">
             <IconClose size={16} />
           </button>

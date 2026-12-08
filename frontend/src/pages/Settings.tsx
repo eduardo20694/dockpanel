@@ -77,7 +77,7 @@ export default function Settings() {
   }
 
   if (loading) return <LoadingState label="Carregando organização…" />
-  if (error) return <BackendError message={error} />
+  if (error) return <BackendError page message={error} />
 
   return (
     <PageShell>
@@ -89,7 +89,7 @@ export default function Settings() {
           badge={<span className={readOnly ? 'badge-warning' : 'badge-ok'}>{readOnly ? 'somente leitura' : 'escrita liberada'}</span>}
         />
 
-        {notice && <div className="mb-6 text-sm text-text-muted">{notice}</div>}
+        {notice && <div role="status" className="mb-6 text-sm text-text-muted">{notice}</div>}
 
         <div className="grid sm:grid-cols-3 gap-4 mb-10">
           <Card className="p-5">

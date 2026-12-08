@@ -24,7 +24,7 @@ export default function Cleanup() {
   }, [hostId, load])
 
   if (loading) return <LoadingState label="Analisando recursos removíveis…" />
-  if (error) return <BackendError message={error} />
+  if (error) return <BackendError page message={error} />
 
   const dangling = data?.danglingImages || data?.images || []
   const volumes = data?.unusedVolumes || data?.volumes || []

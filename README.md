@@ -456,6 +456,18 @@ A imagem padrão é `ghcr.io/eduardo20694/dockpanel:latest`, que o CI publica pa
 
 Sem o agente, o manager ainda mostra todos os nodes e as tarefas; só não abre o Docker de dentro de cada um. `DOCKERPILOT_SWARM_DISCOVERY=0` desliga a descoberta; `DOCKERPILOT_SWARM_AGENT` e `DOCKERPILOT_SWARM_AGENT_NETWORK` dão o nome do serviço e da rede do agente quando a stack tem outro nome.
 
+## Acessibilidade
+
+O painel é feito para ser usado só com teclado e com leitor de tela, nos temas Dia e Noite:
+
+- o primeiro `Tab` mostra **Pular para o conteúdo**; ao trocar de tela, o foco vai para o título da página, que também dá nome à aba e é anunciado;
+- `⌘K` / `Ctrl+K` abre a paleta (combobox: setas escolhem, `Enter` abre, `Esc` fecha e devolve o foco);
+- modais e o menu do celular prendem o foco enquanto abertos, fecham com `Esc` e devolvem o foco para quem os abriu; fechado, o menu do celular fica fora do `Tab`;
+- status das execuções, gráficos e carregamentos têm texto para leitor de tela; erros e confirmações de ações são anunciados;
+- contraste AA nos dois temas e animações reduzidas com `prefers-reduced-motion`.
+
+Os testes e2e rodam o [axe](https://github.com/dequelabs/axe-core) em todas as telas, nos dois temas, e falham com qualquer violação séria ou crítica das WCAG 2.2 AA, além de testar o teclado na paleta, nos modais e no menu do celular.
+
 ## Desenvolvimento
 
 Go 1.25+ e Node 20+.
